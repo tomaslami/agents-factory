@@ -7,3 +7,6 @@ Thumbs.db
 *.log
 /tmp/
 .agentfactory/
+
+# Local design notes, not part of the plugin
+/diseno-agents-factory.md
