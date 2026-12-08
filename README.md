@@ -29,14 +29,22 @@ Windows 11 is the primary platform; Linux and macOS are supported.
 
 ## Installation
 
-Add this repository as a marketplace, then install the plugin:
+This repository is its own marketplace. It is private, so you need access to it and git signed in to GitHub. Add it, then install the plugin from inside your workspace folder:
 
 ```sh
-claude plugin marketplace add <path-or-git-url>
+claude plugin marketplace add tomaslami/agents-factory
 claude plugin install agentfactory@agents-factory --scope project
 ```
 
-To try or develop it without installing, point Claude Code at the folder:
+`--scope project` turns the plugin on for that folder only. To get a newer version later:
+
+```sh
+claude plugin marketplace update agents-factory
+```
+
+Released versions carry a tag (`v0.1.0` is the first).
+
+To try or develop it from a local copy without installing, point Claude Code at the folder:
 
 ```sh
 claude --plugin-dir <path>
