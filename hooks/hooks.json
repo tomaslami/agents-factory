@@ -1,0 +1,12 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "^mcp__.*__(publish_workflow|unpublish_workflow|archive_workflow|execute_workflow|update_workflow)$",
+        "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/cli/agentfactory\" hook guard", "timeout": 15, "onFailure": "block" } ] }
+    ],
+    "PostToolUse": [
+      { "matcher": "^mcp__.*__(search_workflows|list_credentials|get_workflow_details|get_workflow_version|get_workflow_history|get_workflow_execution|search_workflow_executions|create_workflow_from_code|update_workflow|restore_workflow_version|test_workflow|execute_workflow|publish_workflow|unpublish_workflow|archive_workflow)$",
+        "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/cli/agentfactory\" hook record", "timeout": 15 } ] }
+    ]
+  }
+}

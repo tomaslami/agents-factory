@@ -1,0 +1,12 @@
+{
+  "versions": [
+    {
+      "versionId": "ver-002",
+      "createdAt": "2026-12-01T10:00:00Z"
+    },
+    {
+      "versionId": "ver-001",
+      "createdAt": "2026-11-20T09:00:00Z"
+    }
+  ]
+}

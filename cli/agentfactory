@@ -1,0 +1,19 @@
+#!/bin/sh
+# Thin POSIX launcher for the Agents Factory CLI (also used by the hooks, through
+# Git Bash on Windows). Runs cli/agentfactory.py with the first Python 3 found:
+# py -3, then python3, then python.
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if command -v py >/dev/null 2>&1 && py -3 -c "" >/dev/null 2>&1; then
+  exec py -3 "$DIR/agentfactory.py" "$@"
+fi
+for candidate in python3 python; do
+  if command -v "$candidate" >/dev/null 2>&1; then
+    exec "$candidate" "$DIR/agentfactory.py" "$@"
+  fi
+done
+case "$1" in
+  hook) exit 0 ;;
+esac
+echo '{"ok": false, "error": "Python 3.11 or newer was not found on PATH."}'
+echo "agentfactory: Python 3.11 or newer was not found on PATH." >&2
+exit 1

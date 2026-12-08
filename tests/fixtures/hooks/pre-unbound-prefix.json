@@ -1,0 +1,10 @@
+{
+  "session_id": "session-demo",
+  "cwd": "__WORKSPACE__",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "mcp__other_server__publish_workflow",
+  "tool_input": {
+    "workflowId": "wfDemo001"
+  },
+  "tool_use_id": "toolu_demo_9"
+}

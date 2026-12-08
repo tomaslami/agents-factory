@@ -1,0 +1,1 @@
+No system prompt is shipped: this archetype starts with no model call (`ai` is null in `agent.json`). If the agent calls a model, create `prompts/system.md` and `prompts/tools/<tool_name>.md`, and declare them under `ai` in `agent.json`.

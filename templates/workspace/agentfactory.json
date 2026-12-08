@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "language": "es",
+  "instances": {},
+  "backup": {
+    "mode": "none",
+    "auto_commit": true,
+    "auto_push": false
+  },
+  "captures": {
+    "retention_days": 14
+  }
+}

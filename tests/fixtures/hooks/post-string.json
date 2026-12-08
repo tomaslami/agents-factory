@@ -1,0 +1,11 @@
+{
+  "session_id": "session-demo",
+  "cwd": "__WORKSPACE__",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "mcp__demo_n8n__get_workflow_details",
+  "tool_input": {
+    "workflowId": "wfDemo001"
+  },
+  "tool_use_id": "toolu_demo_1",
+  "tool_response": "{\"workflow\": {\"id\": \"wfDemo001\", \"name\": \"Demo chat\", \"versionId\": \"ver-002\", \"activeVersionId\": \"ver-001\", \"active\": true, \"nodes\": [{\"name\": \"Chat Trigger\", \"type\": \"n8n-nodes-base.webhook\"}, {\"name\": \"AI Agent\", \"type\": \"@n8n/n8n-nodes-langchain.agent\"}, {\"name\": \"Send Reply\", \"type\": \"n8n-nodes-base.httpRequest\"}], \"connections\": {}}}"
+}

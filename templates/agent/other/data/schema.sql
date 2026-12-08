@@ -1,0 +1,4 @@
+-- Schema of the tables this agent owns (its own tables only, never the client's other data).
+-- Keep it in sync with the database. Changes go through migrations in data/migrations/,
+-- numbered <NNN>-<slug>.sql, additive first, each with a way back.
+-- Every table that holds customer data carries a tenant column so that test data stays apart.

@@ -1,0 +1,19 @@
+{
+  "session_id": "session-demo",
+  "cwd": "__WORKSPACE__",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "mcp__demo_n8n__update_workflow",
+  "tool_input": {
+    "workflowId": "wfDemo001",
+    "versionName": "Timeout",
+    "operations": [
+      {
+        "type": "setWorkflowSettings",
+        "settings": {
+          "executionTimeout": 60
+        }
+      }
+    ]
+  },
+  "tool_use_id": "toolu_demo_9"
+}

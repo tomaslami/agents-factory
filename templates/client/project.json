@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "name": "",
+  "slug": "",
+  "language": "es",
+  "size": "small",
+  "stage": "growth",
+  "n8n": {
+    "instance": "main",
+    "project_id": null,
+    "folder_id": null,
+    "error_workflow_id": null
+  },
+  "publish": {
+    "auto_publish_risks": [],
+    "approvers": []
+  },
+  "exam": {
+    "runs_per_scenario": 3,
+    "max_tokens_per_run": 2000000,
+    "max_executions_per_run": 200,
+    "max_exploratory_executions": 30
+  },
+  "execution": {
+    "max_attempts": 3
+  },
+  "review_after_days": {
+    "business": 180,
+    "audience": 180,
+    "operations": 120,
+    "systems": 90,
+    "voice": 180,
+    "status": 60
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "slug": "",
+  "name": "",
+  "archetype": "ai-automation",
+  "customer_facing": false,
+  "channels": [],
+  "status": "draft",
+  "adopted": false,
+  "workflows": [],
+  "credentials_required": [],
+  "ai": null,
+  "entry": {
+    "verify": null,
+    "dedup": null,
+    "tenant": null
+  },
+  "test_door": null
+}

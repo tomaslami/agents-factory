@@ -1,0 +1,19 @@
+{
+  "workflow": {
+    "id": "wfDemo001",
+    "name": "Demo chat",
+    "versionId": "ver-002",
+    "activeVersionId": "ver-001",
+    "nodes": [
+      {
+        "name": "Chat Trigger"
+      },
+      {
+        "name": "AI Agent"
+      },
+      {
+        "name": "Send Reply"
+      }
+    ]
+  }
+}

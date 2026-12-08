@@ -1,0 +1,17 @@
+{
+  "data": [
+    {
+      "id": "wfDemo001",
+      "name": "Demo chat",
+      "active": true,
+      "availableInMCP": true
+    },
+    {
+      "id": "wfDemo002",
+      "name": "Demo errors",
+      "active": false,
+      "availableInMCP": false
+    }
+  ],
+  "count": 2
+}

@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "about": "Default node names n8n gives new nodes. A managed workflow renames them to say what the node does (SPEC 8.4, no-default-names). Compared case-insensitively.",
+  "generic_names": [
+    "AI Agent",
+    "Aggregate",
+    "Basic LLM Chain",
+    "Code",
+    "Edit Fields",
+    "Execute Workflow",
+    "Filter",
+    "Function",
+    "HTTP Request",
+    "If",
+    "Loop Over Items",
+    "Merge",
+    "No Operation, do nothing",
+    "Respond to Webhook",
+    "Schedule Trigger",
+    "Set",
+    "Split Out",
+    "Switch",
+    "Wait",
+    "Webhook",
+    "When chat message received"
+  ]
+}

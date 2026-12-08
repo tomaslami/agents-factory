@@ -1,0 +1,14 @@
+{
+  "session_id": "session-demo",
+  "cwd": "__WORKSPACE__",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "mcp__demo_n8n__get_workflow_details",
+  "tool_input": {
+    "workflowId": "wfDemo001"
+  },
+  "tool_use_id": "toolu_demo_1",
+  "tool_response": {
+    "success": false,
+    "message": "not allowed"
+  }
+}

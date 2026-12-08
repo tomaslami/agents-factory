@@ -1,0 +1,12 @@
+{
+  "name": "agents-factory",
+  "description": "Private marketplace for the Agents Factory plugin.",
+  "owner": { "name": "agents-factory" },
+  "plugins": [
+    {
+      "name": "agentfactory",
+      "source": "./",
+      "description": "Guided flows, a team of role agents and a deterministic gate for building AI agents and automations in n8n."
+    }
+  ]
+}

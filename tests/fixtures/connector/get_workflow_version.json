@@ -1,0 +1,19 @@
+{
+  "workflowId": "wfDemo001",
+  "versionId": "ver-001",
+  "nodes": [
+    {
+      "name": "Chat Trigger",
+      "type": "n8n-nodes-base.webhook"
+    },
+    {
+      "name": "AI Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent"
+    },
+    {
+      "name": "Send Reply",
+      "type": "n8n-nodes-base.httpRequest"
+    }
+  ],
+  "connections": {}
+}

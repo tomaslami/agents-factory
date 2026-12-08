@@ -1,0 +1,23 @@
+{
+  "execution": {
+    "id": "exec-501",
+    "workflowId": "wfDemo001",
+    "status": "success",
+    "resumeToken": "resume-demo-token"
+  },
+  "data": {
+    "executionData": {
+      "runtimeData": {
+        "source": "webhook",
+        "triggerNode": "Chat Trigger",
+        "secretish": "drop me"
+      },
+      "resultData": {
+        "runData": {
+          "AI Agent": []
+        }
+      }
+    },
+    "resumeToken": "nested-demo-token"
+  }
+}

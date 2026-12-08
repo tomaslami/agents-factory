@@ -1,0 +1,332 @@
+{
+  "schema_version": 1,
+  "stages": ["preflight", "understand", "decide", "specify", "explore", "build", "verify", "review", "deliver", "learn"],
+  "stage_artifacts": {
+    "preflight": "preflight.json",
+    "understand": "understanding.md",
+    "decide": "decision.md",
+    "specify": "spec.md",
+    "explore": "impact.md",
+    "build": "build.md",
+    "verify": "gate.json",
+    "review": "review-<lens>.md",
+    "deliver": "delivery.md",
+    "learn": "learnings.md"
+  },
+  "default_roles": {
+    "understand": ["analyst"],
+    "decide": ["architect"],
+    "specify": ["analyst"],
+    "explore": ["explorer"],
+    "build": ["builder"],
+    "verify": ["tester", "judge"]
+  },
+  "reviews": {
+    "lenses": {
+      "workflow": "workflow-reviewer",
+      "prompt": "prompt-reviewer",
+      "security": "security-reviewer",
+      "conversation": "conversation-qa"
+    },
+    "always": ["workflow"],
+    "if_prompt_changed": ["prompt"],
+    "if_risk_red": ["security"],
+    "if_customer_facing": ["conversation"]
+  },
+  "weights": {
+    "order": ["fast", "standard", "full"],
+    "fast": { "max_risk": "green", "max_nodes": 5, "max_files": 3 },
+    "full": { "min_risk": "red", "nodes_over": 25 }
+  },
+  "gate_modes": ["full", "by-risk", "restore", "audit", "none"],
+  "gate_rules": [
+    "failing-scenario-first",
+    "scenarios-must-not-change",
+    "rule-registered",
+    "no-workflow-changes",
+    "draft-equals-snapshot"
+  ],
+  "human_approval_values": ["always", "policy", "none"],
+  "flows": {
+    "new-client": {
+      "family": "project",
+      "summary": "Onboard a client: read what they handed over, interview for the rest, inventory their systems in n8n, write the client brief and its first rules.",
+      "bootstrap": true,
+      "changes_n8n": false,
+      "audit": false,
+      "min_weight": "standard",
+      "requires": [],
+      "requires_if_customer_facing": [],
+      "plans": {
+        "standard": ["preflight", "understand", "explore", "learn"],
+        "full": ["preflight", "understand", "explore", "learn"]
+      },
+      "roles": {},
+      "gate": { "mode": "none", "rules": [] },
+      "extra_reviews": [],
+      "human_approval": "none",
+      "deliverable": "context/"
+    },
+    "adopt": {
+      "family": "project",
+      "summary": "Bring an agent that already runs in n8n into the factory: read it, document it, extract its prompts, draft rules and scenarios, audit it. Changes nothing in n8n.",
+      "bootstrap": true,
+      "changes_n8n": false,
+      "audit": true,
+      "min_weight": "full",
+      "requires": [],
+      "requires_if_customer_facing": [],
+      "plans": {
+        "full": ["preflight", "explore", "understand", "specify", "build", "verify", "review", "deliver", "learn"]
+      },
+      "roles": {},
+      "gate": { "mode": "audit", "rules": ["no-workflow-changes"] },
+      "extra_reviews": ["prompt", "security"],
+      "human_approval": "always"
+    },
+    "new-agent": {
+      "family": "build",
+      "summary": "Build an agent or automation from zero: decide the simplest design, write its exam, build it in the draft, examine it, review it, publish it or hold it.",
+      "changes_n8n": true,
+      "audit": false,
+      "min_weight": "full",
+      "requires": ["business", "operations", "systems", "rules", "n8n"],
+      "requires_if_customer_facing": ["audience", "voice"],
+      "plans": {
+        "full": ["preflight", "understand", "decide", "specify", "build", "verify", "review", "deliver", "learn"]
+      },
+      "roles": {},
+      "gate": { "mode": "full", "rules": [] },
+      "extra_reviews": ["prompt", "security"],
+      "human_approval": "always"
+    },
+    "capability": {
+      "family": "build",
+      "summary": "Add a capability to an existing agent: a tool, a channel, an intent, a knowledge base.",
+      "changes_n8n": true,
+      "audit": false,
+      "min_weight": "standard",
+      "requires": ["business", "operations", "systems", "rules", "n8n", "agent"],
+      "requires_if_customer_facing": ["audience", "voice"],
+      "plans": {
+        "standard": ["preflight", "understand", "specify", "explore", "build", "verify", "review", "deliver", "learn"],
+        "full": ["preflight", "understand", "decide", "specify", "explore", "build", "verify", "review", "deliver", "learn"]
+      },
+      "roles": {},
+      "gate": { "mode": "by-risk", "rules": [] },
+      "extra_reviews": [],
+      "human_approval": "policy"
+    },
+    "enhancement": {
+      "family": "build",
+      "summary": "Change behavior that already exists. The spec is the delta from current behavior.",
+      "changes_n8n": true,
+      "audit": false,
+      "min_weight": "fast",
+      "requires": ["business", "operations", "rules", "n8n", "agent"],
+      "requires_if_customer_facing": ["audience", "voice"],
+      "plans": {
+        "fast": ["preflight", "understand", "build", "verify", "deliver", "learn"],
+        "standard": ["preflight", "understand", "specify", "explore", "build", "verify", "review", "deliver", "learn"],
+        "full": ["preflight", "understand", "decide", "specify", "explore", "build", "verify", "review", "deliver", "learn"]
+      },
+      "roles": {},
+      "gate": { "mode": "by-risk", "rules": [] },
+      "extra_reviews": [],
+      "human_approval": "policy"
+    },
+    "business-rule": {
+      "family": "build",
+      "summary": "Add, change or retire a business rule: find where it lives, detect conflicts, failing scenario first, register the rule.",
+      "changes_n8n": true,
+      "audit": false,
+      "min_weight": "standard",
+      "requires": ["business", "rules", "n8n", "agent"],
+      "requires_if_customer_facing": [],
+      "plans": {
+        "standard": ["preflight", "understand", "specify", "explore", "build", "verify", "review", "deliver", "learn"],
+        "full": ["preflight", "understand", "decide", "specify", "explore", "build", "verify", "review", "deliver", "learn"]
+      },
+      "roles": {},
+      "gate": { "mode": "by-risk", "rules": ["failing-scenario-first", "rule-registered"] },
+      "extra_reviews": [],
+      "human_approval": "policy"
+    },
+    "voice": {
+      "family": "build",
+      "summary": "Persona, tone and message style. The conversation designer decides; verified with conversations through the test door.",
+      "changes_n8n": true,
+      "audit": false,
+      "min_weight": "standard",
+      "requires": ["business", "audience", "n8n", "agent"],
+      "requires_if_customer_facing": [],
+      "plans": {
+        "standard": ["preflight", "understand", "decide", "specify", "build", "verify", "review", "deliver", "learn"],
+        "full": ["preflight", "understand", "decide", "specify", "explore", "build", "verify", "review", "deliver", "learn"]
+      },
+      "roles": { "decide": ["conversation-designer"] },
+      "gate": { "mode": "by-risk", "rules": [] },
+      "extra_reviews": ["prompt", "conversation"],
+      "human_approval": "policy"
+    },
+    "bugfix": {
+      "family": "fix",
+      "summary": "Fix a wrong reply or action. No spec: a scenario that reproduces the problem and fails comes first.",
+      "changes_n8n": true,
+      "audit": false,
+      "min_weight": "fast",
+      "requires": ["business", "n8n", "agent"],
+      "requires_if_customer_facing": [],
+      "plans": {
+        "fast": ["preflight", "understand", "build", "verify", "deliver", "learn"],
+        "standard": ["preflight", "understand", "explore", "build", "verify", "review", "deliver", "learn"],
+        "full": ["preflight", "understand", "explore", "build", "verify", "review", "deliver", "learn"]
+      },
+      "roles": {},
+      "gate": { "mode": "by-risk", "rules": ["failing-scenario-first"] },
+      "extra_reviews": [],
+      "human_approval": "policy"
+    },
+    "incident": {
+      "family": "fix",
+      "summary": "A production failure seen in n8n executions: decide if it is real, noise or a duplicate; fix it; confirm afterwards that it stopped.",
+      "changes_n8n": true,
+      "audit": false,
+      "min_weight": "standard",
+      "requires": ["n8n", "agent"],
+      "requires_if_customer_facing": [],
+      "plans": {
+        "standard": ["preflight", "understand", "explore", "build", "verify", "review", "deliver", "learn"],
+        "full": ["preflight", "understand", "explore", "build", "verify", "review", "deliver", "learn"]
+      },
+      "roles": { "understand": ["triager"] },
+      "gate": { "mode": "by-risk", "rules": ["failing-scenario-first"] },
+      "extra_reviews": [],
+      "human_approval": "policy",
+      "post_delivery_check": true
+    },
+    "rollback": {
+      "family": "fix",
+      "summary": "Return production to an earlier release: restore the draft to that release's snapshot, prove it is identical, a person approves, publish.",
+      "changes_n8n": true,
+      "audit": false,
+      "min_weight": "fast",
+      "requires": ["n8n", "agent"],
+      "requires_if_customer_facing": [],
+      "plans": {
+        "fast": ["preflight", "understand", "build", "verify", "deliver", "learn"],
+        "standard": ["preflight", "understand", "build", "verify", "deliver", "learn"],
+        "full": ["preflight", "understand", "build", "verify", "deliver", "learn"]
+      },
+      "roles": {},
+      "gate": { "mode": "restore", "rules": ["draft-equals-snapshot"] },
+      "extra_reviews": [],
+      "human_approval": "always",
+      "post_delivery_check": true
+    },
+    "review": {
+      "family": "review",
+      "summary": "Audit an agent against its rules, the factory's practices and security. Changes nothing; findings go to the queue.",
+      "changes_n8n": false,
+      "audit": true,
+      "min_weight": "standard",
+      "requires": ["business", "rules", "n8n", "agent"],
+      "requires_if_customer_facing": [],
+      "plans": {
+        "standard": ["preflight", "understand", "explore", "verify", "review", "learn"],
+        "full": ["preflight", "understand", "explore", "verify", "review", "learn"]
+      },
+      "roles": {},
+      "gate": { "mode": "audit", "rules": ["no-workflow-changes"] },
+      "extra_reviews": ["prompt", "security"],
+      "human_approval": "none",
+      "deliverable": "review-report.md"
+    },
+    "refactor": {
+      "family": "maintain",
+      "summary": "Reorder or simplify the workflow without changing behavior. Scenarios must not change.",
+      "changes_n8n": true,
+      "audit": false,
+      "min_weight": "standard",
+      "requires": ["n8n", "agent", "scenarios"],
+      "requires_if_customer_facing": [],
+      "plans": {
+        "standard": ["preflight", "understand", "explore", "build", "verify", "review", "deliver", "learn"],
+        "full": ["preflight", "understand", "explore", "build", "verify", "review", "deliver", "learn"]
+      },
+      "roles": {},
+      "gate": { "mode": "full", "rules": ["scenarios-must-not-change"] },
+      "extra_reviews": [],
+      "human_approval": "policy"
+    },
+    "data-migration": {
+      "family": "maintain",
+      "summary": "Schema and data changes. Always treated as red: additive first, forward and rollback scripts, a person approves and applies.",
+      "changes_n8n": true,
+      "audit": false,
+      "min_weight": "full",
+      "requires": ["systems", "n8n", "agent"],
+      "requires_if_customer_facing": [],
+      "plans": {
+        "full": ["preflight", "understand", "decide", "specify", "explore", "build", "verify", "review", "deliver", "learn"]
+      },
+      "roles": {},
+      "gate": { "mode": "full", "rules": [] },
+      "extra_reviews": ["security"],
+      "human_approval": "always",
+      "post_delivery_check": true
+    },
+    "upgrade": {
+      "family": "maintain",
+      "summary": "Model, node-version or external API changes. Full exam always; a person approves.",
+      "changes_n8n": true,
+      "audit": false,
+      "min_weight": "standard",
+      "requires": ["systems", "n8n", "agent", "scenarios"],
+      "requires_if_customer_facing": [],
+      "plans": {
+        "standard": ["preflight", "understand", "explore", "build", "verify", "review", "deliver", "learn"],
+        "full": ["preflight", "understand", "explore", "build", "verify", "review", "deliver", "learn"]
+      },
+      "roles": {},
+      "gate": { "mode": "full", "rules": [] },
+      "extra_reviews": ["prompt"],
+      "human_approval": "always"
+    },
+    "decision": {
+      "family": "decide",
+      "summary": "Compare options and record an ADR. Changes nothing in n8n.",
+      "changes_n8n": false,
+      "audit": false,
+      "min_weight": "standard",
+      "requires": ["business"],
+      "requires_if_customer_facing": [],
+      "plans": {
+        "standard": ["preflight", "understand", "decide", "learn"],
+        "full": ["preflight", "understand", "decide", "learn"]
+      },
+      "roles": {},
+      "gate": { "mode": "none", "rules": [] },
+      "extra_reviews": [],
+      "human_approval": "none",
+      "deliverable": "decision.md"
+    },
+    "go-live": {
+      "family": "ship",
+      "summary": "First publication of an agent that was built and held: channel checklist, alerts, handoff contacts, full exam on the untouched draft, approval.",
+      "changes_n8n": true,
+      "audit": false,
+      "min_weight": "full",
+      "requires": ["business", "operations", "rules", "n8n", "agent", "scenarios", "credentials", "channel"],
+      "requires_if_customer_facing": ["audience", "voice", "test-door"],
+      "plans": {
+        "full": ["preflight", "understand", "verify", "review", "deliver", "learn"]
+      },
+      "roles": {},
+      "gate": { "mode": "full", "rules": ["no-workflow-changes"] },
+      "extra_reviews": ["security"],
+      "human_approval": "always",
+      "post_delivery_check": true
+    }
+  }
+}
