@@ -126,6 +126,7 @@ Created by `agentfactory workspace init` from `templates/workspace/`.
 - `credential_types` is refreshed by `n8n probe` from the newest `list_credentials` capture. Types only: no credential names, ids or data.
 - `backup.mode`: `git` | `synced-folder` | `none`. With `git` and `auto_commit`, `agentfactory checkpoint` commits the client's folder when a job ends; with `auto_push` it also pushes. The engine never depends on git: with any other mode `checkpoint` does nothing and succeeds.
 - `checkpoint` runs `scan` (§10) first and refuses to commit (exit 2) while a secret finding exists.
+- **A checkpoint takes only what its own job may take.** Two jobs of one client can be open at once, and one of them may hold an agent's draft: prompts, fixtures and scenarios edited and not yet approved or published. `checkpoint --job ID` commits the files under the client folder that changed, except those held by another open job: the folder of every other open job (`jobs/<id>/`), and the whole folder of an agent whose draft another open job holds (§6.2 rule 8, `agents/<agent>/`). What it leaves out is listed in the answer as `held_back` (path, job and how many files), and it is committed by the checkpoint of the job that holds it. `--also PATH` (client-relative, repeatable) names a held file this job changed on purpose, such as a scenario the job paused (§5.8); the CLI commits it with this job. Without `--job` nothing is held back: that is the whole client, as before. Files are named one by one (never by folder) so what is committed is exactly what the answer lists as `files`.
 
 ### 5.2 The client folder
 
@@ -352,8 +353,8 @@ A new customer. Business hours.
 ```
 
 - `level`: `plumbing` (run with `test_workflow` and pinned data: no model call, no external call) | `behavior` (run with `execute_workflow` in manual mode through the test door: real model, real tools) | `manual` (cannot run through the connector, for example a path with human approval; a person runs it).
-- `status`: `draft` (not confirmed yet; never part of an exam) | `active` | `retired`. A role agent writes a scenario as `draft` and the orchestrator sets `active` once the owner confirmed it. The one exception is the reproducing scenario of a flow with no `specify` stage (`bugfix`, `incident`): the analyst (the triager in `incident`) writes it during `understand`, directly as `active`, because the owner's report is the confirmation.
-- `base`: the id of an archetype base scenario this file implements (§5.9). Optional `runs: <n>` overrides `exam.runs_per_scenario`. Optional `waived_by: <decision id>` on a base scenario that does not apply. Optional `trigger: "<node name>"` on a plumbing scenario chooses the trigger to start from (default: the first trigger).
+- `status`: `draft` (not confirmed yet; never part of an exam) | `active` | `paused` | `retired`. A role agent writes a scenario as `draft` and the orchestrator sets `active` once the owner confirmed it. The one exception is the reproducing scenario of a flow with no `specify` stage (`bugfix`, `incident`): the analyst (the triager in `incident`) writes it during `understand`, directly as `active`, because the owner's report is the confirmation. `paused` is the owner's decision to stop running a scenario for now: it is never part of an exam, it must carry `waived_by`, and only `agentfactory scenarios pause` sets it (below).
+- `base`: the id of an archetype base scenario this file implements (§5.9). Optional `runs: <n>` overrides `exam.runs_per_scenario`. Optional `waived_by: <decision id>`: the accepted decision that excuses this scenario from running. It is how a base scenario that does not apply is waived, and it is required on a `paused` scenario. Optional `trigger: "<node name>"` on a plumbing scenario chooses the trigger to start from (default: the first trigger).
 - `Given` is prose for people. Every run uses a fresh synthetic user, so no scenario depends on another.
 
 `When` is a list, one step per line:
@@ -381,7 +382,14 @@ A `manual` scenario uses the behavior forms; they tell the person what to send.
 
 `Judge` is a list of yes/no questions phrased so that "yes" passes. It may be empty; plumbing scenarios have none.
 
-`agentfactory scenarios check` reports two lists. `errors`: format, grammar, links to rules that do not exist, base coverage; any error is exit 2. `unresolved`: references that cannot be resolved yet — a tool or node name not declared in `agent.json`, a fixture file that does not exist. Unresolved references never change the exit code, because scenarios are written before the build; `exam plan` refuses to plan a scenario that still has one.
+`agentfactory scenarios check` reports two lists. `errors`: format, grammar, links to rules that do not exist, base coverage, a `paused` scenario with no `waived_by`; any error is exit 2. `unresolved`: references that cannot be resolved yet — a tool or node name not declared in `agent.json`, a fixture file that does not exist. Unresolved references never change the exit code, because scenarios are written before the build; `exam plan` refuses to plan a scenario that still has one. Base coverage that the agent's `debt.json` already records as a `base-scenarios-present` finding (§8.5) is not an error: it moves to `known`, so the debt of an adoption does not become the error of every later job. A base id with no active scenario stays an error when the agent has no such debt entry.
+
+**Pausing and resuming.** Stopping a scenario is a decision about what is no longer watched, so it needs the owner's accepted decision first.
+
+- `agentfactory scenarios pause --agent A --scenario SC-006 --decision 0001` sets `status: paused` and `waived_by: <decision>` in the scenario file. It is refused unless the decision exists in `decisions/` with `status: accepted`, the scenario is `active` or `draft`, and no exam of the client is running (begun and not ended). It answers with the file it changed.
+- `agentfactory scenarios resume --agent A --scenario SC-006` sets it back to `active` and removes `waived_by`.
+- Nothing about a paused scenario is silent. The next `exam plan` of every open job no longer selects it, and a plan made earlier fails the gate because a frozen file changed, so the exam is planned again. The gate lists every paused scenario of the agent in `warnings` (§8.6). The pause is not a role agent's move: the `builder` never runs it. The orchestrator runs it in the `learn` stage of the `decision` job that filed the decision, and tells the owner what is no longer watched.
+- The command checks that the decision exists and was accepted, not who wrote the file. The diff still reports a pause as a scenario that was `retired` (§8.3), which is yellow.
 
 ### 5.9 Base scenarios
 
@@ -398,7 +406,7 @@ Each archetype has scenarios that every agent of that archetype must implement, 
 
 ## 6. Jobs and the state machine
 
-Job id: `<YYYYMMDD>-<NNN>-<slug>` (NNN sequential per client per day). The slug is made from the title after every match of a `scan` pattern (§10) and every URL is removed, so a phone number, an address or a key typed into a title never reaches a folder name, the event log or the board; `job` when nothing is left. The stored `title` stays as written. Folder: `clients/<client>/jobs/<job-id>/`.
+Job id: `<YYYYMMDD>-<NNN>-<slug>` (NNN sequential per client per day). The slug is made from the title after every match of a `scan` pattern (§10) and every URL is removed, so a phone number, an address or a key typed into a title never reaches a folder name, the event log or the board; `job` when nothing is left. The slug is cut at 40 characters on a word boundary, and the connecting words a cut leaves hanging at its end (`de`, `la`, `y`, `of`, `the`…) are dropped, so an id never ends in the middle of a phrase. The stored `title` stays as written. Folder: `clients/<client>/jobs/<job-id>/`.
 
 ### 6.1 `job.json`
 
@@ -486,7 +494,7 @@ Nothing the recorder sees covers what a person does in the n8n editor. That is w
 
 ### 7.2 Capture files
 
-`.agentfactory/captures/<YYYYMMDD>/<HHMMSSmmm>-<tool>-<key>.json`:
+`.agentfactory/captures/<YYYYMMDD>/<HHMMSSmmm>-<tool>-<key>.json`. The day and the time in the name are **UTC**, like every timestamp the factory writes: the engine sorts captures by that name and by `at`, so a capture made at 22:00 in Argentina is in the next day's folder. Read a capture's `at`, not its folder, when a local date matters:
 
 ```json
 {
@@ -586,7 +594,7 @@ One exam at a time per workspace (`locks/exam.lock`, stale after 60 minutes): a 
    The `tester` makes exactly that call, waits for the execution to end, fetches it with `get_workflow_execution` (`workflowId` of the call, the `executionId` it returned, and `includeData: true`; the connector requires both ids), and runs `exam record --job <id>`. The CLI finds the capture of the dictated call by its input, reads the execution id from its response (`--execution <id>` when it cannot), finds the fetch of that execution by the execution id in its response (§8.1, not by its file name), builds the evidence, computes the `Then` checks when the run is complete, adds the cost to the tally and answers `{ "recorded", "then_pass", "budget_remaining", "stop" }`. `stop: true` means the budget (`project.json` → `exam`) is spent while planned runs remain; an exam that finishes exactly on its budget is complete. `done: true` means every planned run is recorded.
 4. `exam end --job <id>` needs a fresh capture again. If any `versionId` changed since `begin`, the exam is void (exit 2): something edited the workflow while it was being examined.
 5. `exam transcripts --job <id>` renders one Markdown transcript per run that passed its `Then` checks and has `Judge` questions, into `raw/transcripts/`. The `judge` role agent answers them into `judgments.jsonl` in the job folder, one object per line: `{ "scenario", "run", "phase": "exam" | "baseline", "q", "answer": "yes" | "no", "quote" }`. Each transcript states its `scenario`, `run` and `phase`; a line without `phase` means the exam run when there is one, else the baseline run. `exam judge --job <id>` ingests the file and rejects any line whose `quote` does not appear verbatim in that run's transcript. A baseline run that already has all its answers is not rendered or judged again: its verdict stands.
-6. `manual` scenarios in the plan are run by a person; the orchestrator records the owner's answer with `exam record-manual --scenario <id> --result pass|fail --by <name>`.
+6. `manual` scenarios in the plan are run by a person; the orchestrator records the owner's answer with `exam record-manual --scenario <id> --result pass|fail|not-run --by <name> [--reason "…"]`. `not-run` is for a scenario nobody can run honestly today (for example, it needs a test environment that does not exist): `--reason` is required, in the owner's words; it goes into the gate's warnings and `exam.manual` (§8.6), and the board shows only the open item `untested-behavior` with cause `not-run` (§16.4), never the reason's text. It is not a pass and not a failure: the scenario counts as untested, exactly like a behavior scenario skipped for lack of a test door (§8.3, §8.6). A later `exam record-manual` for the same scenario replaces the earlier answer. Without any answer the gate still fails ("not recorded"): `not-run` is a recorded statement, never a default.
 
 **The test-door envelope.** Every behavior step sends one JSON object: `{ "user": "<synthetic id>", "text": "<message>" }` for a `user:` step, `{ "user": "<synthetic id>", "payload": <file content> }` for an `input:` step. The synthetic id is `t-` plus 10 hex characters, new for each run and the same for every step of that run. How it travels depends on `test_door.input`: `chat` → as a JSON string in `inputs.chatInput`; `webhook` → as `inputs.webhookData.body`, method `POST`; `form` → as `inputs.formData`. The door's first node turns the envelope into the agent's internal message shape, with the test tenant.
 
@@ -596,7 +604,7 @@ Rules:
 
 - A scenario passes when **every** run passes its `Then` checks and every `Judge` answer is `yes`. Plumbing scenarios run once.
 - **Baseline runs.** `exam next --phase baseline --scenario <id>` and `exam record` run one scenario once, before the build, outside any plan. A baseline run never counts towards the verdict; it is how a job proves that a new scenario fails on the current version. It fails when a `Then` check fails or a `Judge` answer is `no`. The tester makes baseline runs before the job enters `build`. They need no `exam begin`; they are refused while another job's exam holds the lock. An unresolved tool or node name counts as not called and not run.
-- **No test door, no behavior runs.** For an agent whose `test_door` is null, `exam next` never dictates a behavior step, and those scenarios are reported `skipped: no-test-door`.
+- **No test door, no behavior runs.** For an agent whose `test_door` is null, `exam next` never dictates a behavior step, and those scenarios are reported `skipped: no-test-door`. When any is skipped, `exam plan` writes `risk: "red"` into the plan with a note, and keeps the earlier value as `risk_estimate`: the risk of a plan is an estimate made before the exam, and an exam that skips behavior is red whatever the estimate was (§8.3). The gate has the last word.
 - **Exploration.** `exam explore-next --job <id> --text "…" [--new-session]` and `exam explore-record --job <id>` are the same loop for the `conversation` lens: free messages through the test door, counted against `max_exploratory_executions`, rendered to `raw/exploration/session-<N>.md`.
 - **Judge calibration.** `tests/judge-labels.jsonl` holds the owner's own answers to a sample of judged runs, one object per line, appended by the orchestrator when the owner reads a transcript: `{ "scenario", "q", "question", "judge": "yes" | "no", "owner": "yes" | "no", "job", "run", "by", "at" }`. A label agrees when `judge` equals `owner`. `exam status` reports agreement per question; a question with at least 5 labels and less than 80% agreement is `uncalibrated` and the gate lists it as a warning.
 
@@ -608,7 +616,7 @@ The risk of a job is the highest risk of any change. A workflow with no baseline
 
 | Risk | Changes |
 |---|---|
-| red | A credential added, removed or swapped on any node · a credentialed node added · the declared `entry.verify`, `entry.dedup` or `entry.tenant` node, or their declarations · any live entry node (a node with no incoming `main` connection, other than the test door) added, removed or with changed parameters · the test door: its trigger, gates, `live_only_nodes` or capture node, or their declarations · a tool with effect `external` or `irreversible` added or with changed parameters, or any change to a tool's declared `effect` or `approval` · `data-file` · `workflow-settings` touching `errorWorkflow`, `callerPolicy`, `callerIds`, `executionOrder` or `timezone` · the first publication of a `customer_facing` agent · any job whose exam skipped behavior scenarios |
+| red | A credential added, removed or swapped on any node · a credentialed node added · the declared `entry.verify`, `entry.dedup` or `entry.tenant` node, or their declarations · any live entry node (a node with no incoming `main` connection, other than the test door) added, removed or with changed parameters · the test door: its trigger, gates, `live_only_nodes` or capture node, or their declarations · a tool with effect `external` or `irreversible` added or with changed parameters, or any change to a tool's declared `effect` or `approval` · `data-file` · `workflow-settings` touching `errorWorkflow`, `callerPolicy`, `callerIds`, `executionOrder` or `timezone` · the first publication of a `customer_facing` agent · any job whose exam skipped behavior scenarios · any job whose exam recorded a `manual` scenario as `not-run` |
 | yellow | `prompt-file`, `tool-file` and the parameters they are declared on · a tool added or changed that is not red · `ai.model_nodes`, `ai.agent_nodes`, `ai.memory_node` and `ai.controls` · parameters of a node with more than one `main` output (routing) · parameters of any node not matched by a green rule · nodes added or removed · connections added or removed · other `workflow-settings` · `node-settings` · `node-type-version` · a scenario file removed, retired, or left with fewer `Then` checks or `Judge` questions · a fixture changed or removed |
 | green | `node-moved` · `node-renamed` · `notes` · parameters of nodes matched by a green rule of `risk-map.json` · scenario files added, or changed without losing checks · a fixture added · `design-file`, `rule-file`, `decision-file`, `labels-file` |
 
@@ -633,6 +641,7 @@ Reachability rules follow `main` connections from an entry node. *X dominates Y 
 | `left-to-right` | all | warning | At most 10% of `main` connections go to a node further left than their source |
 | `no-disabled-nodes` | all | warning | No node is disabled |
 | `execution-timeout` | all | warning | `settings.executionTimeout` is a positive number |
+| `schedule-timezone` | all | warning | A workflow with an enabled schedule trigger (`scheduleTrigger`, or the older `cron` node) that fires at fixed clock times — a cron expression whose hour is not a wildcard or a step, an expression, or an interval of days, weeks or months — has `settings.timezone` set. Without it n8n applies the instance's default zone, and the hours drift by the difference (reminders have gone out hours early). Triggers that fire every N seconds, minutes or hours, or every hour of the cron, do not depend on the zone and are exempt. Setting the timezone is a red `workflow-settings` change (§8.3, §9.4) |
 | `prompts-match-files` | ai | error | Every declared prompt and tool description equals its file, after trimming trailing whitespace and normalizing line endings |
 | `static-system-prompt` | ai | error | A prompt declared `static: true` is not an expression (its value does not start with `=`). A `static: false` prompt names an existing decision |
 | `tools-declared` | ai | error | Every node connected to a declared agent node through an `ai_tool` connection is declared in `ai.tools`, and every declared tool is connected |
@@ -663,6 +672,18 @@ An agent that was built outside the factory will fail several structure rules on
 - In every other job the gate marks an error that matches a debt entry (`rule`, `workflow`, `node`) as `known`: it is reported in `gate.json` and in `delivery.md`, and it does not fail the gate. A new error does.
 - `deliver record` of any job removes the entries whose rule now passes. Outside audit flows debt only shrinks.
 
+**Scenario debt.** An adopted agent can have `active` scenarios that describe behavior its prompt does not have yet (the fix is in the queue). Without a place to say so, the first exam of a job that has nothing to do with them fails the gate, and its builder is sent to change what nobody asked for. `debt.json` therefore also holds `scenarios`: the scenarios the owner accepted as **known failing**.
+
+```json
+{ "schema_version": 1, "findings": [ … ],
+  "scenarios": [ { "scenario": "SC-009", "reason": "The prompt does not resist injection yet; fix queued", "decision": "0002", "since": "2026-12-09" } ] }
+```
+
+- Only the CLI writes it: `agentfactory debt mark-scenario --agent A --scenario SC-009 --decision 0002 --reason "…"` and `agentfactory debt unmark-scenario --agent A --scenario SC-009`. `mark-scenario` is refused unless the decision exists with `status: accepted` and the scenario is `active`. A job that changes `debt.json` fails its gate (§8.6 step 2): marking is its own conversation with the owner, done in a `decision` job (or an adoption) before the jobs it affects begin; a job already open when the mark is made is cancelled and recreated, as for any policy change.
+- The exam still runs a known-failing scenario and records its result. A failure is not a reason of the gate: it is listed in `exam.known_failing`, in `warnings`, and in `delivery.md`. Any other failed scenario fails the gate as always. A known-failing scenario that passes is a warning ("remove the mark"), and `deliver record` removes the entries of scenarios that passed in the job's exam. Outside audit flows this debt only shrinks too, and marking never happens inside a gated job.
+- While any known-failing scenario of the agent failed in the exam, `can_auto_publish` is false: a person approves every publication.
+- What it does not do: a change that makes a known-failing scenario fail worse is not caught by that scenario, because it was already failing. The warning names it in every job so the owner keeps seeing it.
+
 ### 8.6 The gate
 
 `agentfactory gate <job-id>` does, in order, stopping at the first hard failure. Steps 2, 3 and 5 are hard failures: nothing after them can be trusted. From step 6 on the gate collects every failure, so one run says everything that must be fixed. It exits 0 when it passed and 2 when it failed or could not run; a failed gate still writes `gate.json`.
@@ -678,7 +699,8 @@ An agent that was built outside the factory will fail several structure rules on
 9. Choose the mode and judge the exam:
    - `full` → a full exam is required.
    - `by-risk` → a `light` exam is enough when the agent is `live` and risk is green or yellow; otherwise a full one.
-   - The exam is valid when it exists, it ended, its `versionId`s equal those of the draft exports, its mode is at least the required one, no scenario file or fixture changed since the plan, every planned scenario has a result, every one that ran passes, every planned `manual` scenario is recorded, and the budget was not exhausted. Scenarios `skipped: no-test-door` do not fail the gate; they set `untested_behavior`.
+   - The exam is valid when it exists, it ended, its `versionId`s equal those of the draft exports, its mode is at least the required one, no scenario file or fixture changed since the plan, every planned scenario has a result, every one that ran passes (except a known-failing scenario of §8.5, which is reported in `known_failing` and in `warnings` instead), every planned `manual` scenario is recorded, and the budget was not exhausted. Scenarios `skipped: no-test-door` and `manual` scenarios recorded as `not-run` do not fail the gate; they set `untested_behavior`, which makes the risk red (step 8, §8.3) and `can_auto_publish` false.
+   - Warnings, whatever the result: every `paused` scenario of the agent with its decision ("behavior no longer watched"), every known-failing scenario that failed or that now passes, and the reason of every `not-run` manual scenario.
    - `restore` → no exam. Structure findings are reported and only `prompts-match-files` can fail.
    - `audit` → no exam. The structure check runs on the `live` export of a published workflow (on the draft otherwise) and no finding fails the gate: the findings are the audit. Steps 4, 5 and 8 are skipped and risk stays `unknown`.
 10. Compute `reviews_required`: the lenses of `flows.json` → `reviews.always`; `if_prompt_changed` when a `prompt-file` or `tool-file` changed, a tool was added or removed, or a model node changed; `if_risk_red` when risk is red; `if_customer_facing` when the agent is `customer_facing` and risk is yellow or red; plus the flow's `extra_reviews`. The `conversation` lens is dropped when the agent has no test door.
@@ -698,7 +720,7 @@ An agent that was built outside the factory will fail several structure rules on
   "changes": [ { "workflow": "main", "kind": "node-parameters", "node": "Agente", "risk": "yellow", "reason": "Declared prompt" } ],
   "counts": { "nodes_changed": 1, "files_changed": 2 },
   "exam": {
-    "mode": "light", "scenarios": 12, "passed": 12, "failed": [], "skipped": [], "manual": [],
+    "mode": "light", "scenarios": 12, "passed": 12, "failed": [], "known_failing": [], "skipped": [], "manual": [],
     "executions": 44, "tokens": { "input": 180000, "output": 9000, "cache_read": null },
     "budget_exhausted": false, "imported_evidence": 0, "untested_behavior": false, "uncalibrated_questions": [],
     "results": [ { "scenario": "SC-012", "level": "behavior", "runs": 3, "passed": 3, "result": "pass" } ]
@@ -707,7 +729,7 @@ An agent that was built outside the factory will fail several structure rules on
 }
 ```
 
-`mode` in `gate.json` is what was applied: `full`, `light`, `restore` or `audit`. In `restore` and `audit` there is no exam and `exam` is `{}`. `exam.results` has one entry per planned scenario, in plan order: evidence lives under `raw/`, which is not kept, so this list is the lasting record of how each scenario did. `runs` and `passed` count the planned and the passing runs; `result` is `pass` | `fail` | `skipped` (no test door) | `manual-pass` | `manual-fail` | `missing` (planned, and no result). `job.gate.versions` keeps the version ids alone. `can_auto_publish` = `pass`, and risk ∈ `publish.auto_publish_risks`, and the flow's `human_approval` is `policy`, and `untested_behavior` is false, and `imported_evidence` is 0, and no `sub` workflow changed (§17). `reasons` lists every failure in plain, fix-oriented language.
+`mode` in `gate.json` is what was applied: `full`, `light`, `restore` or `audit`. In `restore` and `audit` there is no exam and `exam` is `{}`. `exam.results` has one entry per planned scenario, in plan order: evidence lives under `raw/`, which is not kept, so this list is the lasting record of how each scenario did. `runs` and `passed` count the planned and the passing runs; `result` is `pass` | `fail` | `skipped` (no test door) | `manual-pass` | `manual-fail` | `manual-not-run` | `missing` (planned, and no result). `failed` lists the failed scenarios that fail the gate; `known_failing` lists the failed ones that §8.5 accepts (their `results` entry still says `fail`); `skipped` lists the behavior scenarios skipped for lack of a test door and `manual` every planned manual scenario with its `result` (`pass`, `fail`, `not-run` or `not-recorded`), `by` and, when one was given, `reason`. `job.gate.versions` keeps the version ids alone. `can_auto_publish` = `pass`, and risk ∈ `publish.auto_publish_risks`, and the flow's `human_approval` is `policy`, and `untested_behavior` is false, and `known_failing` is empty, and `imported_evidence` is 0, and no `sub` workflow changed (§17). `reasons` lists every failure in plain, fix-oriented language.
 
 Gate rules (ids used in `flows/flows.json`):
 
@@ -775,7 +797,7 @@ Single entry point `cli/agentfactory.py`; logic in `lib/agentfactory/`.
 | `preflight [--type T] [--agent A] [--job ID]` | §9.1 |
 | `context status` · `context touch <key> [--confirm]` | Show brief status; set `last_reviewed` to today (and `status: confirmed`) |
 | `rules index` · `rules check` | Regenerate `INDEX.md`; validate rule files and list unenforced rules |
-| `scenarios list --agent A` · `scenarios check --agent A` | §5.8 |
+| `scenarios list --agent A` · `scenarios check --agent A` · `scenarios pause --agent A --scenario ID --decision D` · `scenarios resume --agent A --scenario ID` | §5.8 |
 | `captures list [--tool T] [--key K]` · `captures import …` · `captures prune` | §7.2 |
 | `export take --job ID --as start\|draft` · `export outline --job ID [--as …]` | §7.3 |
 | `diff --job ID` · `lint --job ID` · `risk --job ID` | §8.3, §8.4 |
@@ -793,11 +815,11 @@ Single entry point `cli/agentfactory.py`; logic in `lib/agentfactory/`.
 | `exam plan\|begin\|next\|record\|end\|transcripts\|judge\|record-manual\|status --job ID …` · `exam explore-next\|explore-record --job ID …` | §8.2 |
 | `gate ID` | §8.6 |
 | `deliver ID` · `deliver record ID` · `deliver hold ID` | §9.5 |
-| `debt sync --job ID` | §8.5 |
+| `debt sync --job ID` · `debt mark-scenario --agent A --scenario ID --decision D --reason "…"` · `debt unmark-scenario --agent A --scenario ID` | §8.5 |
 | `rollback plan --job ID [--release N]` · `rollback files --job ID` | Write `rollback.json` (the release to return to, default the publishing release before the last one, with its snapshot files and hashes); restore `agent.json` and the prompt files from that snapshot |
 | `scan [--client C]` | §10 |
-| `checkpoint [--job ID]` | §5.1 |
-| `queue add "…" [--type T]` · `queue list` · `queue next` | Manage `queue.md` |
+| `checkpoint [--job ID] [--also PATH …]` | §5.1 |
+| `queue add "…" [--type T]` · `queue list` · `queue next [--peek] [--line N]` | Manage `queue.md`. `queue next` takes the first open line; `--line N` takes the open line `N` instead (the line number `queue list` shows), because the owner chooses the order |
 | `dashboard [--open]` · `board rebuild [--client C]` | §16.7. Say where the board's page is, creating the board when it is missing; recreate the board's files from the client folders |
 | `hook record` · `hook guard` | §14. Read the hook payload on stdin |
 | `doctor` | Self-check: Python version; every flow's stages, role agents and skills exist; `flows.json` is valid; the launcher works; the hooks file is valid; workspace backup; captures older than retention |
@@ -808,13 +830,15 @@ The connector's tools fall in classes. The names are stable across instances; on
 
 | Class | Calls | Who may make them |
 |---|---|---|
-| read | `search_*`, `get_*`, `list_*`, `validate_*`, `explore_node_resources`, `prepare_workflow_pin_data` | Any role agent that has the connector. The orchestrator only for light reads: the probe calls and `get_workflow_details` at level `execution` |
+| read | `search_*`, `get_*`, `list_*`, `validate_*`, `explore_node_resources`, `prepare_workflow_pin_data` | Any role agent that has the connector. The orchestrator only for light reads: the probe calls, `get_workflow_details` at level `execution`, and `search_workflow_executions` for the post-delivery check (§11) and for a question the owner asks about production (how many runs, which days and hours, how many failed). It reads metadata only: counts by day, hour and status, never the data of an execution; a question that needs the data is an `incident` or a `review` job |
 | run | `test_workflow`; `execute_workflow` with `executionMode: "manual"` | `tester` and `conversation-qa`, exactly as the CLI dictates; `builder`, `test_workflow` only |
 | draft-changing | `create_workflow_from_code`, `update_workflow` (except the row below), `restore_workflow_version`, folder moves | `builder` only |
 | settings-changing | `update_workflow` with a `setWorkflowSettings` operation; writes to n8n data tables | `builder` only; on a `live` agent only after `job approve --scope settings` (§9.4) |
 | production-changing | `publish_workflow`, `unpublish_workflow`, `archive_workflow`; `execute_workflow` with `executionMode: "production"` | The orchestrator, in `deliver`, exactly as `agentfactory deliver` says. A production-mode execution of a managed workflow: nobody |
 
 Reading rows of a client's data table is allowed only for the test tenant. The guard hook (§14.2) enforces the production-changing row, the settings rule for `update_workflow` and the test-door rule; the gate's attribution step enforces the draft-changing row. Data-table writes are held by the protocol alone in v0.1.
+
+**Why `test_workflow` is not guarded.** The connector describes it as pinning every trigger, every node that has credentials and every HTTP Request node, and running the others (Set, If, Code…) for real. What runs for real therefore has no credential: it cannot send a message or write to the client's systems through the instance's credentials. What remains is a Code or file node that does something on its own, or an Execute Workflow node that reaches a sub-workflow. A rule for that in the guard would need to read the workflow on every call, in a hook that fails closed and blocks the tester when it errs; it costs more than the little it would protect. The exam never makes a call of its own: the CLI dictates every `test_workflow` input from a frozen fixture (§8.2). If a real session ever shows a plumbing run reaching a customer or a system, guard it then.
 
 ### 9.4 Workflow settings
 
@@ -859,7 +883,7 @@ Other endings:
 `agentfactory scan` reads every text file of a client folder (and, inside `lint`, every parameter value of an export).
 
 - **Secrets** (findings that block `checkpoint` and fail `no-secrets`): private-key blocks; `Bearer` followed by 20 or more token characters; JWT-shaped strings; provider key prefixes (`sk-`, `sk-ant-`, `xox`, `EAA`, `AKIA`, `ghp_`, `AIza`) followed by 16 or more token characters; a value of 32 or more hex or base64 characters under a key whose name contains `token`, `secret`, `password`, `apikey`, `api_key` or `authorization`.
-- **Personal data** (warnings, listed for the owner): phone-number-shaped strings and e-mail addresses outside `context/business.md`, `context/operations.md` and `go-live.md`, where the business's own contact details belong.
+- **Personal data** (warnings, listed for the owner): phone-number-shaped strings and e-mail addresses outside `context/business.md`, `context/operations.md` and `go-live.md`, where the business's own contact details belong. An e-mail address at a reserved example domain (`example.com`, `example.net`, `example.org`, and any name ending in `.example`, `.test`, `.invalid` or `.localhost`, RFC 2606) is invented by definition and is not a finding. Prompts and fixtures are scanned like any other file: a real number pasted into a prompt example is exactly what the warning is for. `scan` and `checkpoint` report the warnings grouped by file (`personal_files`), so the owner sees a few files, not a long list of lines.
 
 Patterns live in `lib/agentfactory/scan_patterns.json`. Findings report file, line and pattern name, never the matched value.
 
@@ -871,7 +895,7 @@ One file per stage in `stages/<stage>.md`, each with: purpose, who runs it, inpu
 |---|---|---|---|
 | preflight | script | `preflight.json` | Rule zero. On not-ready the orchestrator stops and interviews the owner |
 | understand | `analyst` (`triager` for `incident`) | `understanding.md` | Restates the request against the business and its rules; lists conflicts, open questions, size and risk estimate |
-| decide | `architect` (`conversation-designer` for `voice`) | `decision.md` | Agent or fixed workflow, archetype, tools, data, memory, model, handoff, estimated monthly cost; a new ADR when the decision is durable |
+| decide | `architect` (`conversation-designer` for `voice`) | `decision.md` | Agent or fixed workflow, archetype, tools, data, memory, model, handoff, estimated monthly cost; a new ADR when the decision is durable. Every obligation the design or the ADR draft puts on someone that the request did not ask for (a task for a person, a rule for later jobs, a requirement waived) is listed apart, marked `(not asked for)`, and the orchestrator shows each to the owner before the decision is accepted; an ADR is never filed with an obligation the owner did not see |
 | specify | `analyst` | `spec.md` + scenario files | The exam, written before the build, in language the owner can read. The owner confirms the scenarios |
 | explore | `explorer` | `impact.md` | Nodes, tools, tables, rules and scenarios the change touches, read from the outline and the exports |
 | build | `builder` | `build.md` | Changes the draft in n8n and the agent's files; keeps `agent.json` true. Never publishes. Ends by fetching the draft (`full`) so that `export take --as draft` works |
@@ -881,6 +905,8 @@ One file per stage in `stages/<stage>.md`, each with: purpose, who runs it, inpu
 | learn | orchestrator | `learnings.md` | Updates the brief, rules, decisions, `design.md` and scenarios touched by the job; the post-delivery check; `checkpoint` |
 
 All artifacts live in the job folder. `request.md` (the quoted original request, with customer identifiers masked) and `context-pack.md` (what the orchestrator selected for the role agents of this job) are written by the orchestrator at job creation.
+
+**A question about production.** The owner may ask, between jobs or inside one, what a live agent does in production ("how many conversations a day", "at what hours", "how many failed this week"). The orchestrator answers it with `search_workflow_executions` on the agent's workflows, reading only what the search returns (status, start time, mode) and counting by day, hour and status, in the client's time zone; it never opens an execution. It says what it counted, over which period, and that the connector's page limit may cut a long period. It writes nothing in the agent's files and opens no job unless the owner asks for one.
 
 **Post-delivery check.** For a flow with `"post_delivery_check": true`, the orchestrator looks in `learn` at the production executions since the publication (`search_workflow_executions`) and writes what it saw in `learnings.md`. When there has been no traffic yet it adds a queue item to look again.
 
@@ -991,6 +1017,8 @@ The hook documentation leaves these open, and unit tests cannot settle them. **c
 3. That the POSIX launcher runs from a hook on Windows (Git Bash) and finds Python.
 4. The exit-code behavior of a failing guard on Windows.
 5. The value of `agent_type` for a plugin role agent, on which the attribution step depends.
+
+**Status after the first real client session (v0.2).** Confirmed: the recorder fires in the main session and inside role agents, and its captures carry `agent_type` (`agentfactory:builder`, `agentfactory:explorer`…) and `session_id`; the POSIX launcher runs from a hook on Windows and finds Python (point 3); a `get_workflow_details` result of about 212 KB reached the hook whole. Not consistent (point 2): a result of about 360,000 characters reached the hook as the harness's own "exceeds maximum allowed tokens… saved to <path>" text, not as the data, so the capture holds no workflow. The rule stands: when `export take` reports that the capture is not usable, the orchestrator runs `captures import` on the saved file the harness names (§7.2). A capture imported that way carries `agent_type` and `session_id` as null, and `export take` accepts it. Not confirmed: that the guard has ever **denied** a call on a real session (point 4, the exit code and `onFailure: block` on Windows) and that the matcher fires only for the connector's tools (point 1); the guard leaves no trace when it allows, so a session that never saw a denial proves nothing yet. These two stay open in `hooks/README.md` until a denial is seen.
 
 ## 15. Flows and entry points
 
@@ -1202,7 +1230,7 @@ The CLI is the only writer of job state, so the CLI also keeps the board current
 
 | `kind` | One item per | `ref` · `since` · `detail` |
 |---|---|---|
-| `untested-behavior` | `live` agent with no test door, or whose `exam` is null or says `untested_behavior` | null · `live.at` · `{ "cause": "no-test-door" \| "never-examined" \| "skipped" }` |
+| `untested-behavior` | `live` agent with no test door, or whose `exam` is null or says `untested_behavior` | null · `live.at` · `{ "cause": "no-test-door" \| "never-examined" \| "skipped" \| "not-run" }`; `not-run` when the exam recorded a manual scenario as not run (§8.2) |
 | `debt` | finding of `debt.json` | the structure rule id · the finding's `since` · `{ "workflow", "node" }` |
 | `blocked` | job with status `blocked` | the job id · `waiting_since` · `{ "attempt", "max_attempts", "stage" }` |
 | `unenforced-rule` | unenforced rule | the rule id · its `last_reviewed` · `{}`; `agent` is the first of its `agents`, or null |
@@ -1265,7 +1293,7 @@ Loaded only when its page is opened.
 | Trigger | Written |
 |---|---|
 | Any job save (`job create`, `advance`, `back`, `set-status`, `resume`, `review`, `approve`, `set`, `split`) | The client's `state.js`; the week file when the job became terminal; `version.js` |
-| `gate`, `deliver record`, `deliver hold`, `debt sync`, `exam record-manual` | The client's `state.js`, the agent's file; `version.js` |
+| `gate`, `deliver record`, `deliver hold`, `debt sync`, `debt mark-scenario`, `debt unmark-scenario`, `scenarios pause`, `scenarios resume`, `exam record-manual` | The client's `state.js`, the agent's file; `version.js` |
 | `queue add`, `queue next` (when it takes an item), `preflight`, `context touch`, `rules index` | The client's `state.js`; `version.js` |
 | `workspace init`, `client init`, `agent init`, `agent bind`, `n8n bind`, `n8n probe` | `workspace.js` and what the command created; `version.js` |
 | `board rebuild [--client C]` | Everything for the workspace, or for one client: `workspace.js`, each `state.js`, every agent file, the week files replayed from `events.jsonl` and completed with the finished jobs that only the job folders still have, `version.js`. Files of clients and agents that no longer exist are removed |

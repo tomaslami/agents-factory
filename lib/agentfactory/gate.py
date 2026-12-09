@@ -80,7 +80,8 @@ def _empty_counts() -> dict[str, int]:
 
 
 def _empty_exam() -> dict[str, Any]:
-    return {"mode": None, "scenarios": 0, "passed": 0, "failed": [], "skipped": [], "manual": [], "executions": 0,
+    return {"mode": None, "scenarios": 0, "passed": 0, "failed": [], "known_failing": [], "skipped": [],
+            "manual": [], "executions": 0,
             "tokens": {"input": 0, "output": 0, "cache_read": None}, "budget_exhausted": False,
             "imported_evidence": 0, "untested_behavior": False, "uncalibrated_questions": [], "results": []}
 
@@ -549,6 +550,19 @@ def _skipped_behavior(job_dir: Path) -> list[str]:
             and e.get("skipped") == "no-test-door"] if isinstance(plan, dict) else []
 
 
+def _manual_not_run(job_dir: Path) -> list[str]:
+    """Planned manual scenarios the owner recorded as ``not-run`` (SPEC 8.2): untested, like a skipped one."""
+    try:
+        plan = read_json(Path(job_dir) / _exam.PLAN_FILE)
+        state = read_json(Path(job_dir) / "raw" / _exam.STATE_FILE)
+    except (OSError, json.JSONDecodeError):
+        return []
+    if not isinstance(plan, dict) or not isinstance(state, dict) or not isinstance(state.get("manual"), dict):
+        return []
+    return [e.get("id") for e in (plan.get("scenarios") or []) if isinstance(e, dict) and e.get("level") == "manual"
+            and isinstance(state["manual"].get(e.get("id")), dict) and state["manual"][e["id"]].get("result") == "not-run"]
+
+
 def classify(store: Any, job: dict[str, Any], assessed: dict[str, Any], exam_planned: bool
              ) -> tuple[str, str, list[dict[str, Any]], list[str]]:
     """``(risk, weight_required, changes, warnings)``; upgrades the job's plan when a heavier weight is needed."""
@@ -556,10 +570,16 @@ def classify(store: Any, job: dict[str, Any], assessed: dict[str, Any], exam_pla
     changes = list(assessed.get("changes") or [])
     weight_required = assessed.get("weight_required") or job.get("weight")
     skipped = _skipped_behavior(store.job_dir(job["id"])) if exam_planned else []
+    not_run = _manual_not_run(store.job_dir(job["id"])) if exam_planned else []
     if skipped:
         changes.append({"workflow": None, "kind": "untested-behavior", "node": None, "file": None,
                         "detail": {"scenarios": skipped}, "risk": "red",
                         "reason": "The exam skipped behavior scenarios: the agent has no test door"})
+    if not_run:
+        changes.append({"workflow": None, "kind": "untested-behavior", "node": None, "file": None,
+                        "detail": {"scenarios": not_run}, "risk": "red",
+                        "reason": "The owner recorded manual scenarios as not run: that behavior is untested"})
+    if skipped or not_run:
         risk = "red"
         counts = assessed.get("counts") or {}
         weight_required = _weight.compute(store.flows, job["type"], risk, counts.get("nodes_changed"),
@@ -586,19 +606,41 @@ def judge_exam(store: Any, job: dict[str, Any], agent: dict[str, Any], gate_mode
         return gate_mode, _empty_exam(), [], []
     required = _exam.required_mode(gate_mode, agent.get("status"), risk) or "full"
     versions = {key: e.get("version_id") for key, e in drafts.items()}
-    found = _exam.result(store, job, versions, required)
+    known = {e["scenario"]: e for e in _debt.scenario_entries(_debt.load(store.client.dir, job["agent"]))}
+    found = _exam.result(store, job, versions, required, known_failing=set(known))
     block = dict(found["block"])
     warnings = []
+    passed_ids = {r.get("scenario") for r in block.get("results") or [] if r.get("result") == "pass"}
+    for sid, entry in sorted(known.items()):
+        if sid in block.get("known_failing", []):
+            warnings.append(f"Known failing (does not fail the gate): {sid}, {entry.get('reason')} (decision "
+                            f"{entry.get('decision')}). A person approves the publication while it fails.")
+        elif sid in passed_ids:
+            warnings.append(f"Known-failing scenario {sid} passes now: remove the mark with `agentfactory debt "
+                            f"unmark-scenario --agent {job['agent']} --scenario {sid}`.")
     for q in block.get("uncalibrated_questions") or []:
         warnings.append(f"Judge question {q.get('q')} of {q.get('scenario')} is uncalibrated "
                         f"({q.get('labels')} labels, {q.get('agreement')} agreement with the owner).")
     if block.get("imported_evidence"):
         warnings.append(f"{block['imported_evidence']} evidence file(s) came from imported captures.")
-    if block.get("untested_behavior"):
+    if block.get("skipped"):
         names = ", ".join(s.get("scenario") for s in block.get("skipped") or [])
         warnings.append(f"Behavior scenarios were skipped because the agent has no test door ({names}): behavior "
                         "is untested.")
+    for item in block.get("manual") or []:
+        if isinstance(item, dict) and item.get("result") == "not-run":
+            warnings.append(f"Manual scenario {item.get('scenario')} was not run ({item.get('reason') or 'no reason given'}):"
+                            " that behavior is untested, so the risk is red and a person approves the publication.")
     return required, block, list(found["problems"]), warnings
+
+
+def paused_warnings(store: Any, job: dict[str, Any]) -> list[str]:
+    """One warning for every paused scenario of the agent: that behavior is not watched (SPEC 8.6)."""
+    if not job.get("agent"):
+        return []
+    return [f"Scenario {p['id']} is paused under decision {p['decision']}: that behavior is not watched until it is "
+            f"resumed (`agentfactory scenarios resume --agent {job['agent']} --scenario {p['id']}`)."
+            for p in _scenarios.paused_scenarios(store.client.dir, job["agent"])]
 
 
 # ---------------------------------------------------------------------------
@@ -685,7 +727,8 @@ def can_auto_publish(passed: bool, risk: str, project: dict[str, Any], human_app
                         "without a person, because which version of a sub workflow runs when its parent is executed "
                         "manually is not confirmed yet (SPEC 17).")
     ok = (bool(passed) and risk in risks and human_approval == "policy"
-          and not exam_block.get("untested_behavior") and not exam_block.get("imported_evidence") and not subs)
+          and not exam_block.get("untested_behavior") and not exam_block.get("imported_evidence") and not subs
+          and not exam_block.get("known_failing"))
     return ok, warnings
 
 
@@ -767,6 +810,7 @@ def _judge(store: Any, job: dict[str, Any], gate_mode: str, agent: dict[str, Any
         v.mode, v.exam, reasons, warnings = judge_exam(store, job, agent, gate_mode, v.risk, drafts)
         v.reasons += reasons
         v.warnings += warnings
+        v.warnings += paused_warnings(store, job)
         if v.untested_behavior:
             v.exam["untested_behavior"] = True
             v.warnings.append("Gate rule failing-scenario-first passed as baseline-not-runnable: the agent had no "

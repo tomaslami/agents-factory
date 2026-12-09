@@ -9,7 +9,7 @@ Findings are shaped like the ``structure`` entries of ``gate.json``:
 one per (rule, workflow, node). A rule whose scope does not apply produces no
 finding. How findings are anchored:
 
-* **Workflow rules** (``no-secrets`` ... ``execution-timeout``, ``webhook-verified``,
+* **Workflow rules** (``no-secrets`` ... ``schedule-timezone``, ``webhook-verified``,
   ``deduplicated``): evaluated on every checked workflow where the scope
   applies. Rules that look at single nodes report one failing finding per
   failing node; when no node fails, one passing finding with ``node: null``.
@@ -59,6 +59,7 @@ RULES: dict[str, dict[str, str]] = {
     "left-to-right": {"scope": "all", "severity": "warning"},
     "no-disabled-nodes": {"scope": "all", "severity": "warning"},
     "execution-timeout": {"scope": "all", "severity": "warning"},
+    "schedule-timezone": {"scope": "all", "severity": "warning"},
     "prompts-match-files": {"scope": "ai", "severity": "error"},
     "static-system-prompt": {"scope": "ai", "severity": "error"},
     "tools-declared": {"scope": "ai", "severity": "error"},
@@ -81,6 +82,12 @@ TRAILING_NUMBER = re.compile(r"\d+$")
 MIN_DESCRIPTION = 40
 MIN_OVERVIEW_WORDS = 100
 SECTIONS_MIN_NODES = 12
+SCHEDULE_TRIGGER = "n8n-nodes-base.scheduleTrigger"
+OLD_CRON_TRIGGER = "n8n-nodes-base.cron"
+#: Intervals that do not depend on the time zone: they fire every N seconds, minutes or hours.
+ZONE_FREE_UNITS = ("seconds", "minutes", "hours")
+#: An hour field of a cron expression that fires every hour: ``*``, ``?``, ``0-23``, each with an optional step.
+EVERY_HOUR = re.compile(r"(?:\*|\?|0-23)(?:/\d+)?")
 MAX_ITERATIONS = 25
 LEFTWARD_SHARE = 0.10
 
@@ -191,6 +198,57 @@ def _has_expression(node: dict[str, Any] | None) -> bool:
 def _settings(export: dict[str, Any]) -> dict[str, Any]:
     settings = export.get("settings")
     return settings if isinstance(settings, dict) else {}
+
+
+def _cron_fixed_hour(expression: Any) -> bool:
+    """A cron expression (five fields, or six with seconds first) that names a clock hour, or cannot be read."""
+    if not isinstance(expression, str) or expression.startswith("="):
+        return True  # an expression: the hour is computed, so assume it is a clock time
+    fields = expression.split()
+    if len(fields) not in (5, 6):
+        return True
+    return not EVERY_HOUR.fullmatch(fields[len(fields) - 4])
+
+
+def _items(container: Any, key: str) -> list[Any]:
+    value = container.get(key) if isinstance(container, dict) else None
+    return value if isinstance(value, list) and value else [{}]  # n8n leaves defaults out of exports
+
+
+def fires_at_clock_times(node: dict[str, Any] | None) -> bool:
+    """Whether a schedule trigger fires at fixed clock times, so its hours depend on the workflow's time zone.
+
+    The shapes are the connector's: a ``scheduleTrigger`` holds ``rule.interval``, a list of items with a ``field``
+    (``seconds``, ``minutes``, ``hours``, ``days``, ``weeks``, ``months``, ``cronExpression``); an item with no
+    ``field`` is a day interval (n8n omits defaults, so a trigger that fires every day at midnight exports with
+    empty parameters). The older ``cron`` node holds ``triggerTimes.item`` with a ``mode``.
+    """
+    type_ = (node or {}).get("type")
+    params = _params(node)
+    if type_ == SCHEDULE_TRIGGER:
+        for item in _items(params.get("rule"), "interval"):
+            item = item if isinstance(item, dict) else {}
+            field = item.get("field", "days")
+            if field == "cronExpression":
+                if _cron_fixed_hour(item.get("expression")):
+                    return True
+            elif field not in ZONE_FREE_UNITS:
+                return True
+        return False
+    if type_ == OLD_CRON_TRIGGER:
+        for item in _items(params.get("triggerTimes"), "item"):
+            item = item if isinstance(item, dict) else {}
+            mode = item.get("mode", "everyDay")
+            if mode == "custom":
+                if _cron_fixed_hour(item.get("cronExpression")):
+                    return True
+            elif mode == "everyX":
+                if item.get("unit", "hours") not in ZONE_FREE_UNITS:
+                    return True
+            elif mode not in ("everyMinute", "everyHour"):
+                return True
+        return False
+    return False
 
 
 def _door(agent: dict[str, Any]) -> dict[str, Any] | None:
@@ -335,6 +393,14 @@ def _workflow_rules(export: dict[str, Any], graph: Graph, agent: dict[str, Any],
     timeout = settings.get("executionTimeout")
     ok = _is_number(timeout) and timeout > 0
     add("execution-timeout", None, ok, "" if ok else "settings.executionTimeout is not a positive number.")
+
+    # schedule-timezone
+    clocked = [n for n in graph.names() if not graph.is_disabled(n) and fires_at_clock_times(graph.node(n))]
+    zone = settings.get("timezone")
+    ok = not clocked or (isinstance(zone, str) and bool(zone.strip()))
+    add("schedule-timezone", None, ok, "" if ok else
+        "Schedule trigger(s) " + ", ".join(clocked) + " fire at fixed clock times but settings.timezone is not set: "
+        "n8n would use the instance's time zone and the hours drift by the difference. Set the workflow's time zone.")
 
     # webhook-verified, deduplicated (hook + cf)
     if hook and cf:

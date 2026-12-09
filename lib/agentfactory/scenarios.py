@@ -33,13 +33,13 @@ from pathlib import Path
 from typing import Any
 
 from . import frontmatter, markdown
-from .util import read_text
+from .util import atomic_write_text, read_text
 
 SCENARIO_FILE = re.compile(r"^(SC-(\d{3,}))-[a-z0-9][a-z0-9-]*\.md$")
 SCENARIO_ID = re.compile(r"^SC-\d{3,}$")
 RULE_ID = re.compile(r"^BR-\d{3,}$")
 LEVELS = ("plumbing", "behavior", "manual")
-STATUSES = ("draft", "active", "retired")
+STATUSES = ("draft", "active", "paused", "retired")
 SECTIONS = ("Given", "When", "Then", "Judge")
 
 #: check name -> (polarity, value kind)
@@ -237,7 +237,7 @@ def parse_text(text: str, filename: str = "SC-000-x.md") -> dict[str, Any]:
         err("level must be plumbing, behavior or manual")
     sc["status"] = meta.get("status")
     if sc["status"] not in STATUSES:
-        err("status must be draft, active or retired")
+        err("status must be draft, active, paused or retired")
     if meta.get("base") is not None:
         sc["base"] = str(meta["base"])
     runs = meta.get("runs")
@@ -254,6 +254,8 @@ def parse_text(text: str, filename: str = "SC-000-x.md") -> dict[str, Any]:
         sc["trigger"] = str(meta["trigger"])
         if sc["level"] != "plumbing":
             warnings.append({"line": None, "message": "trigger applies to plumbing scenarios only"})
+    if sc["status"] == "paused" and not sc.get("waived_by"):
+        err("A paused scenario needs waived_by: the accepted decision that paused it")
     known = {"id", "title", "rules", "tags", "level", "status", "base", "runs", "waived_by", "trigger"}
     for key in meta:
         if key not in known:
@@ -421,6 +423,7 @@ def check_agent(client_dir: Path, agent_slug: str, agent: dict[str, Any] | None,
     ``unresolved`` (never changes the exit code): see :func:`unresolved`.
     ``warnings``: informational.
     """
+    from .agents import load_debt
     from .rules import decision_ids, rule_ids
 
     folder = Path(client_dir) / "agents" / agent_slug
@@ -459,19 +462,27 @@ def check_agent(client_dir: Path, agent_slug: str, agent: dict[str, Any] | None,
                 except json.JSONDecodeError as exc:
                     errors.append({"file": file, "line": step["line"],
                                    "message": f"When: fixture {step['value']} is not valid JSON ({exc.msg})"})
-        if sc["status"] != "retired":
+        if sc["status"] not in ("retired", "paused"):
             for item in unresolved(sc, folder, agent, known_nodes):
                 pending.append({"file": file, **item})
     base_missing = base_coverage(scenarios, base or [], decisions) if base else []
+    # Base coverage the agent's debt.json already records (an adoption leaves it) is known, not an error (SPEC 5.8).
+    recorded = any(isinstance(f, dict) and f.get("rule") == "base-scenarios-present"
+                   for f in (load_debt(client_dir, agent_slug).get("findings") or []))
+    known: list[dict[str, Any]] = []
     for bid in base_missing:
-        errors.append({"file": None, "line": None,
-                       "message": f"base scenario {bid!r} has no active scenario and is not waived by an existing decision"})
+        problem = {"file": None, "line": None,
+                   "message": f"base scenario {bid!r} has no active scenario and is not waived by an existing decision"}
+        if recorded:
+            known.append({**problem, "message": problem["message"] + " (known debt: base-scenarios-present)"})
+        else:
+            errors.append(problem)
     if base is None:
         warnings.append({"file": None, "line": None,
                          "message": "base.json for the archetype was not found: base coverage not checked"})
     counts = {status: sum(1 for s in scenarios if s["status"] == status) for status in STATUSES}
     return {"valid": not errors, "agent": agent_slug, "scenarios": len(scenarios), "counts": counts,
-            "errors": errors, "unresolved": pending, "warnings": warnings, "base_ids": base or [],
+            "errors": errors, "known": known, "unresolved": pending, "warnings": warnings, "base_ids": base or [],
             "base_missing": base_missing}
 
 
@@ -490,6 +501,109 @@ def register(sub: Any, common: Any) -> None:
     p = leaf(g, "check", "Validate format, grammar, links to rules and base coverage.", common)
     p.add_argument("--agent", required=True)
     p.set_defaults(handler=_h_check)
+    p = leaf(g, "pause", "Stop running a scenario, under an accepted decision of the owner.", common)
+    p.add_argument("--agent", required=True)
+    p.add_argument("--scenario", required=True)
+    p.add_argument("--decision", required=True, help="The accepted decision that paused it.")
+    p.set_defaults(handler=_h_pause)
+    p = leaf(g, "resume", "Run a paused scenario again.", common)
+    p.add_argument("--agent", required=True)
+    p.add_argument("--scenario", required=True)
+    p.set_defaults(handler=_h_resume)
+
+
+def _find(client_dir: Path, agent_slug: str, scenario_id: str) -> tuple[Path, dict[str, Any]]:
+    from .errors import Refused
+
+    folder = Path(client_dir) / "agents" / agent_slug
+    for path in scenario_files(folder):
+        sc = parse_file(path)
+        if sc.get("id") == scenario_id:
+            return path, sc
+    raise Refused(f"Agent {agent_slug} has no scenario {scenario_id}.", fix="Read `agentfactory scenarios list --agent "
+                                                                          f"{agent_slug}`.")
+
+
+def _running_exam(client: Any) -> str | None:
+    """The id of a job of the client whose exam has begun and not ended (and is not void)."""
+    folder = Path(client.dir) / "jobs"
+    if not folder.is_dir():
+        return None
+    for job in sorted(folder.iterdir()):
+        try:
+            state = json.loads(read_text(job / "raw" / "exam-state.json"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(state, dict) and state.get("begun_at") and not state.get("ended_at") and not state.get("void"):
+            return job.name
+    return None
+
+
+def pause(client: Any, agent_slug: str, scenario_id: str, decision: Any) -> dict[str, Any]:
+    """``scenarios pause``: ``status: paused`` and ``waived_by: <decision>``, only under an accepted decision."""
+    from .errors import Refused
+    from .rules import list_decisions, norm_decision_id
+
+    path, sc = _find(client.dir, agent_slug, scenario_id)
+    did = norm_decision_id(decision)
+    found = next((d for d in list_decisions(client.dir) if d.get("id") == did), None)
+    if found is None:
+        raise Refused(f"Decision {decision} does not exist in decisions/.",
+                      fix="Pausing a scenario is the owner's decision: file it first (the `decision` flow).")
+    if found.get("status") != "accepted":
+        raise Refused(f"Decision {did} is {found.get('status')}, not accepted.",
+                      fix="The owner accepts the decision first; then pause the scenario.")
+    if sc["status"] == "paused":
+        raise Refused(f"{scenario_id} is already paused (decision {sc.get('waived_by')}).")
+    if sc["status"] not in ("active", "draft"):
+        raise Refused(f"{scenario_id} is {sc['status']}; only an active or draft scenario can be paused.")
+    if sc.get("waived_by"):
+        raise Refused(f"{scenario_id} is already waived by decision {sc['waived_by']}; there is nothing to pause.")
+    running = _running_exam(client)
+    if running:
+        raise Refused(f"Job {running} has an exam running: pausing a scenario changes what it judges.",
+                      fix=f"Let it end (`agentfactory exam end --job {running}`) or void it, then pause.")
+    atomic_write_text(path, frontmatter.update(read_text(path), {"status": "paused", "waived_by": did}))
+    return {"ok": True, "scenario": scenario_id, "status": "paused", "decision": did,
+            "file": f"agents/{agent_slug}/tests/{path.name}"}
+
+
+def resume(client: Any, agent_slug: str, scenario_id: str) -> dict[str, Any]:
+    """``scenarios resume``: a paused scenario is ``active`` again and the waiver is removed."""
+    from .errors import Refused
+
+    path, sc = _find(client.dir, agent_slug, scenario_id)
+    if sc["status"] != "paused":
+        raise Refused(f"{scenario_id} is {sc['status']}, not paused.")
+    atomic_write_text(path, frontmatter.update(read_text(path), {"status": "active", "waived_by": None}))
+    return {"ok": True, "scenario": scenario_id, "status": "active", "file": f"agents/{agent_slug}/tests/{path.name}"}
+
+
+def paused_scenarios(client_dir: Path, agent_slug: str) -> list[dict[str, Any]]:
+    """The paused scenarios of an agent: ``{"id", "title", "decision"}`` (the gate warns about every one)."""
+    out = []
+    for sc in list_scenarios(Path(client_dir) / "agents" / agent_slug):
+        if sc.get("status") == "paused" and sc.get("id"):
+            out.append({"id": sc["id"], "title": sc.get("title"), "decision": sc.get("waived_by")})
+    return out
+
+
+def _h_pause(ctx: Any) -> tuple[Any, int, str]:
+    from .agents import load_agent
+
+    a = ctx.args
+    load_agent(ctx.client.dir, a.agent)
+    out = pause(ctx.client, a.agent, a.scenario, a.decision)
+    return out, 0, f"{a.scenario} is paused under decision {out['decision']}: it is no longer watched until it is resumed."
+
+
+def _h_resume(ctx: Any) -> tuple[Any, int, str]:
+    from .agents import load_agent
+
+    a = ctx.args
+    load_agent(ctx.client.dir, a.agent)
+    out = resume(ctx.client, a.agent, a.scenario)
+    return out, 0, f"{a.scenario} runs again."
 
 
 def _h_list(ctx: Any) -> tuple[Any, int, str]:

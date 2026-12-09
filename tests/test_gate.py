@@ -25,7 +25,7 @@ from agentfactory.util import atomic_write_json, atomic_write_text, parse_iso, r
 
 GATE_KEYS = {"pass", "mode", "risk", "weight_required", "versions", "can_auto_publish", "reviews_required",
              "reasons", "warnings", "rules", "structure", "changes", "counts", "exam", "at"}
-EXAM_KEYS = {"mode", "scenarios", "passed", "failed", "skipped", "manual", "executions", "tokens",
+EXAM_KEYS = {"mode", "scenarios", "passed", "failed", "known_failing", "skipped", "manual", "executions", "tokens",
              "budget_exhausted", "imported_evidence", "untested_behavior", "uncalibrated_questions", "results"}
 RESULT_KEYS = {"scenario", "level", "runs", "passed", "result"}
 
@@ -276,6 +276,88 @@ class EnhancementGateTest(GateTestMixin, sg.GateCase):
                 verdict = fx.gate()
                 self.assertFalse(verdict["pass"])
                 self.assertIn(fragment, joined(verdict))
+
+    def test_manual_not_run_is_untested_behavior(self):
+        """A manual scenario nobody could run: not a failure, but the gate cannot call that behavior tested."""
+        self.fx.edit_project(lambda p: p["publish"].update(auto_publish_risks=["green", "yellow", "red"]))
+        self.fx.rebaseline()
+        # Red risk asks for a full exam, as it does for a skipped behavior scenario.
+        self.fx.edit_exam_plan(lambda p: (p["scenarios"].append(
+            {"id": "SC-009", "file": "agents/sales/tests/SC-009-x.md", "level": "manual", "runs": 1, "tags": [],
+             "selected_by": ["full"], "steps": 1, "judge": 0, "skipped": None}), p.update(mode="full")))
+        self.fx.edit_exam_state(lambda s: s.setdefault("manual", {}).update(
+            {"SC-009": {"result": "not-run", "by": "Owner Demo", "at": "2026-12-08T10:05:00Z",
+                        "reason": "There is no test environment for the invoicing system"}}))
+        verdict = self.fx.gate()
+        self.assertPasses(verdict)
+        self.assertEqual(verdict["risk"], "red")
+        self.assertTrue(verdict["exam"]["untested_behavior"])
+        self.assertEqual(verdict["exam"]["failed"], [])
+        self.assertIn("untested-behavior", [c["kind"] for c in verdict["changes"]])
+        self.assertIn({"scenario": "SC-009", "level": "manual", "runs": 1, "passed": 0, "result": "manual-not-run"},
+                      verdict["exam"]["results"])
+        self.assertTrue(any("SC-009" in w and "no test environment" in w for w in verdict["warnings"]),
+                        verdict["warnings"])
+        self.assertFalse(verdict["can_auto_publish"])
+
+    def fail_scenario(self, fx):
+        path = evidence.evidence_path(fx.job_dir, "SC-001", 1)
+        doc = read_json(path)
+        doc.update(then_pass=False, **{"pass": False})
+        atomic_write_json(path, doc)
+
+    def mark_known_failing(self, fx, scenario="SC-001"):
+        fx.tw.add_decision(fx.client, 2)
+        atomic_write_json(fx.agent_dir / "debt.json", {
+            "schema_version": 1, "findings": [],
+            "scenarios": [{"scenario": scenario, "reason": "The prompt does not resist injection yet; fix queued",
+                           "decision": "0002", "since": "2026-12-01"}]})
+        fx.edit_project(lambda p: p["publish"].update(auto_publish_risks=["green", "yellow", "red"]))
+        fx.rebaseline()
+
+    def test_known_failing_scenario_does_not_fail_the_gate(self):
+        """The owner accepted that SC-001 fails for now: the exam still runs it, the gate does not fail on it,
+        and nothing publishes without a person while it fails."""
+        self.fail_scenario(self.fx)
+        self.assertFails(self.fx.gate(), "Scenarios failed: SC-001")
+        fx = self.fresh_copy("known")
+        self.fail_scenario(fx)
+        self.mark_known_failing(fx)
+        verdict = fx.gate()
+        self.assertPasses(verdict)
+        self.assertEqual(verdict["exam"]["failed"], [])
+        self.assertEqual(verdict["exam"]["known_failing"], ["SC-001"])
+        self.assertEqual([r["result"] for r in verdict["exam"]["results"]], ["fail"])
+        self.assertTrue(any("Known failing" in w and "SC-001" in w and "injection" in w for w in verdict["warnings"]),
+                        verdict["warnings"])
+        self.assertFalse(verdict["can_auto_publish"])
+
+    def test_known_failing_that_passes_asks_to_remove_the_mark(self):
+        self.mark_known_failing(self.fx)
+        verdict = self.fx.gate()
+        self.assertPasses(verdict)
+        self.assertEqual(verdict["exam"]["known_failing"], [])
+        self.assertTrue(any("SC-001" in w and "unmark-scenario" in w for w in verdict["warnings"]), verdict["warnings"])
+
+    def test_another_failing_scenario_still_fails(self):
+        self.fail_scenario(self.fx)
+        self.mark_known_failing(self.fx, scenario="SC-777")
+        self.assertFails(self.fx.gate(), "Scenarios failed: SC-001")
+
+    def test_a_job_that_marks_known_failing_fails_the_gate(self):
+        """Marking is its own conversation with the owner, not something a job does along the way."""
+        self.fx.tw.add_decision(self.fx.client, 2)
+        atomic_write_json(self.fx.agent_dir / "debt.json", {
+            "schema_version": 1, "findings": [],
+            "scenarios": [{"scenario": "SC-001", "reason": "x", "decision": "0002", "since": "2026-12-09"}]})
+        self.assertFails(self.fx.gate(), "debt.json was changed")
+
+    def test_paused_scenarios_are_listed_in_every_job(self):
+        self.fx.tw.add_decision(self.fx.client, 3)
+        self.fx.scenario("SC-005", "paused-case", level="behavior", status="paused", extra='waived_by: "0003"')
+        verdict = self.fx.gate()
+        self.assertTrue(any("SC-005" in w and "0003" in w and "not watched" in w for w in verdict["warnings"]),
+                        verdict["warnings"])
 
     def test_lock_held_is_refused(self):
         path = self.fx.ws.locks_dir / lock.GATE_LOCK

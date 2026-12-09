@@ -31,6 +31,7 @@ Every `--reason`, `--note`, title and `queue add` line below is an English place
 
 Before advancing, the orchestrator:
 
+- **Reads `decision.md` and the ADR draft for obligations nobody asked for** (a recurring task for a person, a rule that binds later jobs, a requirement the decision waives), lists each on its own line when presenting, and drops the ones the owner refuses. An ADR is never filed with an obligation the owner did not see.
 - **Presents the decision to the owner** in plain language, in the client's language, with the monthly cost: in `new-agent` this is one of the fixed stops of `flows/new-agent.md`; in other flows when the decision changes what the owner sees, what it costs, or a rule. The owner's answer goes into the context pack. A rejection or a change sends the architect back with the owner's words.
 - **No archetype fits.** The architect says so; the orchestrator asks the owner for the extra confirmations the playbook names before going on.
 - **Agent creation** (`new-agent`): once the owner accepts, `agentfactory agent init --slug <slug> --name "<name>" --archetype <archetype>`, then `agentfactory job set <id> --agent <slug>`, and update the context pack with the agent folder.

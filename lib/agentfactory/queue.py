@@ -60,12 +60,19 @@ def list_items(path: Path, types: list[str]) -> dict[str, Any]:
     return {"open": [i for i in items if not i["taken"]], "taken": [i for i in items if i["taken"]]}
 
 
-def next_item(path: Path, types: list[str], take: bool = True) -> dict[str, Any]:
-    """The first open request; marked taken unless ``take`` is false."""
+def next_item(path: Path, types: list[str], take: bool = True, line: int | None = None) -> dict[str, Any]:
+    """The first open request (or the open one at ``line``, as ``queue list`` shows it); marked taken unless
+    ``take`` is false. The owner chooses the order, so ``line`` picks any open request."""
     content = _read(path)
     items = [i for i in parse(content, types) if not i["taken"]]
     if not items:
         raise Refused("The queue has no open request.")
+    if line is not None:
+        chosen = [i for i in items if i["line"] == line]
+        if not chosen:
+            raise Refused(f"There is no open request at line {line} of the queue.",
+                          fix="Read `agentfactory queue list`: each open request shows its line.")
+        items = chosen
     item = items[0]
     if take:
         lines = content.split("\n")
@@ -90,9 +97,10 @@ def register(sub: Any, common: Any) -> None:
     p.set_defaults(handler=lambda c: (list_items(c.client.queue_path, c.flows.types), 0, ""))
     p = leaf(g, "next", "Take the next open request (mark it taken).", common)
     p.add_argument("--peek", action="store_true", help="only look; do not mark it taken")
+    p.add_argument("--line", type=int, help="take the open request at this line of `queue list`, not the first")
     p.set_defaults(handler=_h_next)
 
 
 def _h_next(ctx: Any) -> tuple[Any, int, str]:
-    result = next_item(ctx.client.queue_path, ctx.flows.types, take=not ctx.args.peek)
+    result = next_item(ctx.client.queue_path, ctx.flows.types, take=not ctx.args.peek, line=ctx.args.line)
     return result, 0, f"Next request: {result['item']['text']}"

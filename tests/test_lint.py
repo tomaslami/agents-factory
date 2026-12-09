@@ -59,6 +59,20 @@ def _settings(key, value=None, delete=False):
     return apply
 
 
+def _schedule(*items, node_type="n8n-nodes-base.scheduleTrigger", **extra):
+    """A mutation that adds a schedule trigger with these ``rule.interval`` items (the connector's shape)."""
+    def apply(export, fx):
+        parameters = {"rule": {"interval": list(items)}} if items else {}
+        parameters.update(extra)
+        sl.add_node(export, "Every Morning", node_type, -200, 0, parameters=parameters)
+        export["settings"].pop("timezone", None)
+    return apply
+
+
+def _daily_at_nine(export, fx):
+    _schedule({"field": "days", "daysInterval": 1, "triggerAtHour": 9})(export, fx)
+
+
 def _secret(export, fx):
     sl.node(export, "Meta: Send Text")["parameters"]["headerValue"] = sl.fake_bearer()
 
@@ -139,6 +153,7 @@ CASES = {
     "left-to-right": (_leftward, "warning", None),
     "no-disabled-nodes": (_set(["Error Reply", "disabled"], True), "warning", "Error Reply"),
     "execution-timeout": (_settings("executionTimeout", -1), "warning", None),
+    "schedule-timezone": (_daily_at_nine, "warning", None),
     "prompts-match-files": (_prompt_file, "error", "Sales Agent"),
     "static-system-prompt": (_expression_prompt, "error", "Sales Agent"),
     "tools-declared": (_undeclared_tool, "error", "lookup_orders"),
@@ -188,7 +203,77 @@ class EveryRuleTests(LintCase):
         self.assertEqual(lint.RULES["external-calls-handled"], {"scope": "all", "severity": "error (cf) / warning"})
         self.assertEqual(lint.RULES["agent-has-error-path"]["severity"], "error (cf) / warning")
         self.assertEqual(lint.RULES["webhook-verified"]["scope"], "hook + cf")
-        self.assertEqual(len(lint.RULES), 25)
+        self.assertEqual(len(lint.RULES), 26)
+
+
+class ScheduleTimezoneTests(LintCase):
+    """``schedule-timezone``: only a trigger that fires at clock times needs the workflow's time zone."""
+
+    def verdict(self, mutate, zone=None):
+        export = sl.good_export()
+        mutate(export, self.fx)
+        if zone:
+            export["settings"]["timezone"] = zone
+        return [f for f in self.lint(export) if f["rule"] == "schedule-timezone"]
+
+    def assert_needs_zone(self, mutate):
+        found = self.verdict(mutate)
+        self.assertEqual([(f["pass"], f["severity"], f["node"]) for f in found], [(False, "warning", None)])
+        self.assertIn("Every Morning", found[0]["detail"])
+        self.assertEqual([f["pass"] for f in self.verdict(mutate, "America/Argentina/Buenos_Aires")], [True])
+
+    def assert_free(self, mutate):
+        self.assertEqual([f["pass"] for f in self.verdict(mutate)], [True])
+
+    def test_a_workflow_without_a_schedule_needs_no_zone(self):
+        self.assertEqual([f["pass"] for f in self.verdict(lambda e, fx: None)], [True])
+
+    def test_clock_times_need_the_zone(self):
+        self.assert_needs_zone(_schedule({"field": "days", "daysInterval": 1, "triggerAtHour": 9}))
+        self.assert_needs_zone(_schedule({"field": "weeks", "weeksInterval": 1, "triggerAtDay": [1], "triggerAtHour": 8}))
+        self.assert_needs_zone(_schedule({"field": "months", "monthsInterval": 1, "triggerAtDayOfMonth": 1}))
+        self.assert_needs_zone(_schedule({"field": "cronExpression", "expression": "0 9 * * 1-5"}))
+        self.assert_needs_zone(_schedule({"field": "cronExpression", "expression": "0 30 9 * * 1-5"}))  # with seconds
+        self.assert_needs_zone(_schedule({"field": "cronExpression", "expression": "={{ $json.cron }}"}))
+
+    def test_n8n_leaves_defaults_out_of_the_export(self):
+        # A trigger set to "every day at midnight" exports with no field at all, or with no parameters at all.
+        self.assert_needs_zone(_schedule({"triggerAtHour": 9}))
+        self.assert_needs_zone(_schedule({}))
+        self.assert_needs_zone(_schedule())
+
+    def test_every_n_seconds_minutes_or_hours_does_not_depend_on_the_zone(self):
+        self.assert_free(_schedule({"field": "seconds", "secondsInterval": 30}))
+        self.assert_free(_schedule({"field": "minutes", "minutesInterval": 15}))
+        self.assert_free(_schedule({"field": "hours", "hoursInterval": 2, "triggerAtMinute": 10}))
+        self.assert_free(_schedule({"field": "cronExpression", "expression": "*/15 * * * *"}))
+        self.assert_free(_schedule({"field": "cronExpression", "expression": "0 0 * * * *"}))
+        self.assert_free(_schedule({"field": "cronExpression", "expression": "0 */2 * * *"}))
+
+    def test_one_clock_time_among_free_ones_is_enough(self):
+        self.assert_needs_zone(_schedule({"field": "minutes", "minutesInterval": 15},
+                                         {"field": "days", "triggerAtHour": 9}))
+
+    def test_the_older_cron_node(self):
+        old = "n8n-nodes-base.cron"
+        self.assert_needs_zone(_schedule(node_type=old, triggerTimes={"item": [{"mode": "everyDay", "hour": 9}]}))
+        self.assert_needs_zone(_schedule(node_type=old, triggerTimes={"item": [{"hour": 9}]}))  # everyDay is the default
+        self.assert_needs_zone(_schedule(node_type=old, triggerTimes={"item": [{"mode": "everyX", "value": 2,
+                                                                               "unit": "days"}]}))
+        self.assert_needs_zone(_schedule(node_type=old, triggerTimes={"item": [{"mode": "custom",
+                                                                               "cronExpression": "0 9 * * *"}]}))
+        self.assert_free(_schedule(node_type=old, triggerTimes={"item": [{"mode": "everyX", "value": 10,
+                                                                         "unit": "minutes"}]}))
+        self.assert_free(_schedule(node_type=old, triggerTimes={"item": [{"mode": "everyHour", "minute": 30}]}))
+        self.assert_free(_schedule(node_type=old, triggerTimes={"item": [{"mode": "everyMinute"}]}))
+
+    def test_a_disabled_trigger_or_an_empty_zone(self):
+        def disabled(export, fx):
+            _daily_at_nine(export, fx)
+            sl.node(export, "Every Morning")["disabled"] = True
+        self.assert_free(disabled)
+        found = self.verdict(_daily_at_nine, zone="   ")
+        self.assertEqual([f["pass"] for f in found], [False])
 
 
 class RuleDetailTests(LintCase):

@@ -48,6 +48,7 @@ It must cover, under the template's headings:
 - the estimated monthly cost, with the arithmetic;
 - what the connector answered that the decision depends on;
 - what only the owner can do (credentials to create in n8n, channel steps, contacts for handoff and alerts);
+- **obligations nobody asked for**: every duty the design or the ADR puts on a person or on later jobs that the request did not ask for (someone must review a report each week, a rule binds the next change, a requirement is waived, a new account must be kept paid). List each under *What only the owner can do*, one line each, marked `(not asked for)`, and repeat in the ADR's Consequences only what you listed. The orchestrator shows each to the owner; an obligation you leave out is one the owner accepts without seeing;
 - the ADR draft, when the decision is durable (it constrains future jobs, or it waives something the factory normally requires): number it with the next free id in the client's `decisions/` folder (files numbered zero are templates), follow `decisions/0000-template.md` — frontmatter `id`, `title`, `status: proposed`, `date`, `enforced_by`; headings `Context`, `Decision`, `Alternatives considered`, `Consequences` — and write it in full so it can be filed as it is;
 - open questions, blocking and non-blocking.
 

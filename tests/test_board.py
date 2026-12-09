@@ -265,7 +265,9 @@ class TriggerTests(BoardCase):
         for action in board.JOB_ACTIONS:
             self.assertEqual(board._trigger(args("job", action), {}), "client")
         for command, action in (("gate", None), ("debt", "sync"), ("exam", "record-manual"), ("queue", "add"),
-                                ("preflight", None), ("context", "touch"), ("rules", "index")):
+                                ("preflight", None), ("context", "touch"), ("rules", "index"),
+                                ("debt", "mark-scenario"), ("debt", "unmark-scenario"),
+                                ("scenarios", "pause"), ("scenarios", "resume")):
             self.assertEqual(board._trigger(args(command, action), {}), "client", (command, action))
         self.assertEqual(board._trigger(args("queue", "next", peek=False), {}), "client")
         self.assertIsNone(board._trigger(args("queue", "next", peek=True), {}))
@@ -948,6 +950,27 @@ class ReasonTests(BoardCase):
 
 def record_plan(client, jid):
     return json.loads((client.jobs_dir / jid / "job.json").read_text(encoding="utf-8"))["plan"]
+
+
+class UntestedCauseTests(unittest.TestCase):
+    """The open-risk item for an agent whose last exam left behavior untested says why (SPEC 16.4)."""
+
+    class _Data:
+        rules: list = []
+
+    def cause(self, exam: dict | None, door: bool = True) -> str | None:
+        agent = {"slug": "sales", "status": "live", "test_door": door, "exam": exam, "live": {"at": "2026-12-01"},
+                 "held": None}
+        items = board._open_items(self._Data(), [], [agent], {"sales": {"debt": [], "go_live": None}}, [])
+        return items[0]["detail"]["cause"] if items else None
+
+    def test_causes(self):
+        self.assertEqual(self.cause(None, door=False), "no-test-door")
+        self.assertEqual(self.cause(None), "never-examined")
+        self.assertEqual(self.cause({"untested_behavior": True, "skipped": 2}), "skipped")
+        # No scenario was skipped for lack of a door, yet the exam is untested: a manual one was recorded not-run.
+        self.assertEqual(self.cause({"untested_behavior": True, "skipped": 0}), "not-run")
+        self.assertIsNone(self.cause({"untested_behavior": False, "skipped": 0}))
 
 
 class GateTriggerTests(support.WorkspaceTestCase):

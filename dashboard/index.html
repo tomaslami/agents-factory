@@ -447,6 +447,7 @@ const T = {
     'left-to-right': { t: 'El flujo no se lee de izquierda a derecha', c: 'Reordenar los nodos.' },
     'no-disabled-nodes': { t: 'Hay nodos apagados', c: 'Borrarlos o volver a activarlos.' },
     'execution-timeout': { t: 'El flujo no tiene tiempo máximo', c: 'Ponerle un tiempo máximo de ejecución.' },
+    'schedule-timezone': { t: 'Un flujo programado a una hora fija no tiene zona horaria', c: 'Ponerle la zona horaria del flujo, para que las horas no se corran.' },
     'prompts-match-files': { t: 'Un prompt en n8n no coincide con su archivo', c: 'Sincronizar el prompt con su archivo.' },
     'static-system-prompt': { t: 'El prompt principal cambia solo, sin una decisión que lo respalde', c: 'Fijar el prompt o registrar la decisión.' },
     'tools-declared': { t: 'Hay una herramienta conectada que no está declarada', c: 'Declararla o desconectarla.' },
@@ -522,8 +523,8 @@ const T = {
   source: { 'owner': 'el dueño', 'inferred': 'deducido', 'mixed': 'mixto' },
   ruleStatus: { 'proposed': 'propuesta', 'active': 'activa', 'deprecated': 'retirada' },
   level: { 'plumbing': 'cañería', 'behavior': 'comportamiento', 'manual': 'manual' },
-  scenStatus: { 'draft': 'borrador', 'active': 'activo', 'retired': 'retirado' },
-  result: { 'pass': 'pasó', 'fail': 'falló', 'skipped': 'salteado', 'manual-pass': 'confirmado', 'manual-fail': 'no pasó (manual)', 'missing': 'sin resultado' },
+  scenStatus: { 'draft': 'borrador', 'active': 'activo', 'paused': 'en pausa', 'retired': 'retirado' },
+  result: { 'pass': 'pasó', 'fail': 'falló', 'skipped': 'salteado', 'manual-pass': 'confirmado', 'manual-fail': 'no pasó (manual)', 'manual-not-run': 'no se corrió (manual)', 'missing': 'sin resultado' },
   releaseKind: { 'release': 'Publicación', 'held': 'En espera', 'rollback': 'Vuelta atrás', 'adopted': 'Adopción', 'record': 'Registro' },
   openKind: {
     'untested-behavior': { one: 'agente sin probar', many: 'agentes sin probar', t: 'Comportamiento sin probar', d: 'Atiende gente y ningún examen comprueba lo que dice.', ok: 'Todo lo que atiende gente tiene examen de comportamiento' },
@@ -537,6 +538,7 @@ const T = {
     'no-test-door': 'No tiene puerta de pruebas',
     'never-examined': 'Nunca pasó un examen de comportamiento',
     'skipped': 'El último examen salteó lo que dice: no pudo usar la puerta de pruebas',
+    'not-run': 'Un escenario manual no se pudo correr: lo que dice quedó sin probar',
   },
   lens: {
     'workflow': { t: 'Flujo', d: 'Estructura, manejo de errores y orden del flujo.' },
@@ -1679,7 +1681,7 @@ function pips(plan, stage, status) {
 function squares(results) {
   return h('span', { class: 'squares', 'aria-hidden': 'true' }, results.map((r) => {
     const res = r.result;
-    const cls = res === 'fail' || res === 'manual-fail' ? 'fail' : res === 'skipped' ? 'skip' : res === 'manual-pass' ? 'manual' : res === 'missing' || !res ? 'missing' : '';
+    const cls = res === 'fail' || res === 'manual-fail' ? 'fail' : res === 'skipped' || res === 'manual-not-run' ? 'skip' : res === 'manual-pass' ? 'manual' : res === 'missing' || !res ? 'missing' : '';
     return h('span', { class: cls + (r.new ? ' new' : '') });
   }));
 }

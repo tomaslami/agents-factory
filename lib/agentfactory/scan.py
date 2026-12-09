@@ -4,7 +4,10 @@ Findings report file, line and pattern name, **never the matched value**.
 
 * Secrets block ``checkpoint`` and fail the ``no-secrets`` structure rule.
 * Personal data (phone numbers, e-mail addresses) are warnings, except in
-  ``context/business.md``, ``context/operations.md`` and ``go-live.md``.
+  ``context/business.md``, ``context/operations.md`` and ``go-live.md``. An e-mail
+  address at a reserved example domain (RFC 2606: ``example.com``/``.net``/``.org``,
+  ``.example``, ``.test``, ``.invalid``, ``.localhost``) is invented by definition and
+  is not a finding (the pattern's ``except``).
 
 The scan reads every text file of a client folder except ``jobs/*/raw/`` (not
 committed) and binary or very large files.
@@ -37,7 +40,8 @@ def load_patterns(path: str | None = None) -> dict[str, Any]:
         data = json.load(handle)
     compiled = {
         "secrets": [(p["name"], re.compile(p["regex"])) for p in data.get("secrets", [])],
-        "personal": [(p["name"], re.compile(p["regex"])) for p in data.get("personal", [])],
+        "personal": [(p["name"], re.compile(p["regex"]), re.compile(p["except"]) if p.get("except") else None)
+                     for p in data.get("personal", [])],
         "personal_allowed": list(data.get("personal_allowed", [])),
     }
     keys = data.get("secret_keys") or {}
@@ -59,8 +63,8 @@ def scan_text(text: str, personal: bool = True) -> list[dict[str, Any]]:
         if patterns["key_line"].search(line):
             findings.append({"line": number, "pattern": patterns["key_name"], "kind": "secret"})
         if personal:
-            for name, regex in patterns["personal"]:
-                if regex.search(line):
+            for name, regex, exempt in patterns["personal"]:
+                if any(not (exempt and exempt.search(m.group(0))) for m in regex.finditer(line)):
                     findings.append({"line": number, "pattern": name, "kind": "personal"})
     return findings
 
@@ -72,7 +76,7 @@ def mask(text: str, replacement: str) -> str:
     for _name, regex in patterns["secrets"]:
         text = regex.sub(replacement, text)
     text = patterns["key_line"].sub(replacement, text)
-    for _name, regex in patterns["personal"]:
+    for _name, regex, _exempt in patterns["personal"]:
         text = regex.sub(replacement, text)
     return text
 
@@ -90,6 +94,17 @@ def scan_value(key: str | None, value: Any) -> list[str]:
 
 def _is_text(data: bytes) -> bool:
     return b"\x00" not in data[:8192]
+
+
+def personal_by_file(personal: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Personal-data warnings grouped by file: ``{"file", "count", "patterns"}``, files in order."""
+    grouped: dict[str, dict[str, Any]] = {}
+    for finding in personal:
+        item = grouped.setdefault(finding["file"], {"file": finding["file"], "count": 0, "patterns": []})
+        item["count"] += 1
+        if finding["pattern"] not in item["patterns"]:
+            item["patterns"].append(finding["pattern"])
+    return [grouped[name] for name in sorted(grouped)]
 
 
 def scan_client(client_dir: Path) -> dict[str, Any]:
@@ -115,7 +130,7 @@ def scan_client(client_dir: Path) -> dict[str, Any]:
             entry = {"file": relative, **finding}
             (secrets if finding["kind"] == "secret" else personal).append(entry)
     return {"client": client_dir.name, "files_scanned": scanned, "secrets": secrets, "personal": personal,
-            "clean": not secrets}
+            "personal_files": personal_by_file(personal), "clean": not secrets}
 
 
 def register(sub: Any, common: Any) -> None:
@@ -127,6 +142,7 @@ def register(sub: Any, common: Any) -> None:
 
 def _h_scan(ctx: Any) -> tuple[Any, int, str]:
     result = scan_client(ctx.client.dir)
-    message = (f"Scan: {len(result['secrets'])} secret finding(s), {len(result['personal'])} personal-data warning(s)."
+    message = (f"Scan: {len(result['secrets'])} secret finding(s), {len(result['personal'])} personal-data warning(s) "
+               f"in {len(result['personal_files'])} file(s)."
                if result["secrets"] or result["personal"] else "Scan: clean.")
     return result, 0 if result["clean"] else 2, message

@@ -13,6 +13,7 @@ from unittest import mock
 import support
 from agentfactory import checkpoint, cli, doctor, rules
 from agentfactory.errors import Refused
+from agentfactory.util import atomic_write_json
 
 
 class DispatcherTests(support.WorkspaceTestCase):
@@ -166,6 +167,21 @@ class ContextQueueWeightCommands(support.WorkspaceTestCase):
         self.assertEqual(code, 0)
         code, out, _ = support.run_main(["queue", "add", "--type", "bugfix", "Old prices"], client.dir)
         self.assertEqual(code, 0, out)
+        code, out, _ = support.run_main(["queue", "add", "Second request"], client.dir)
+        self.assertEqual(code, 0, out)
+        code, out, _ = support.run_main(["queue", "list"], client.dir)
+        first, second = out["open"]
+        # The owner chooses the order: the second request can be taken first, by its line.
+        code, out, _ = support.run_main(["queue", "next", "--line", "999"], client.dir)
+        self.assertEqual(code, 2)
+        code, out, _ = support.run_main(["queue", "next", "--peek", "--line", str(second["line"])], client.dir)
+        self.assertEqual((code, out["item"]["text"], out["taken"]), (0, "Second request", False))
+        code, out, _ = support.run_main(["queue", "next", "--line", str(second["line"])], client.dir)
+        self.assertEqual((code, out["item"]["text"], out["item"]["taken"]), (0, "Second request", True))
+        code, out, _ = support.run_main(["queue", "next", "--line", str(second["line"])], client.dir)
+        self.assertEqual(code, 2)  # already taken
+        code, out, _ = support.run_main(["queue", "list"], client.dir)
+        self.assertEqual([i["text"] for i in out["open"]], [first["text"]])
         code, out, _ = support.run_main(["queue", "next", "--peek"], client.dir)
         self.assertEqual(code, 0, out)
         code, out, _ = support.run_main(["weight", "--type", "bugfix", "--risk", "red"], client.dir)
@@ -219,6 +235,108 @@ class CheckpointTests(support.WorkspaceTestCase):
         (client.dir / "leak.md").write_text("-----BEGIN PRIVATE KEY-----\n", encoding="utf-8")
         with self.assertRaises(Refused):
             checkpoint.run(client)
+
+    # -- a checkpoint takes only what its own job may take (SPEC 5.1) ---------
+
+    def repo(self):
+        tw = self.make_workspace()
+        client = tw.add_client()
+        tw.add_agent(client, "sales")
+        tw.ws.config["backup"] = {"mode": "git", "auto_commit": True, "auto_push": False}
+        tw.ws.save_config()
+        tw.ws.reload()
+        subprocess.run(["git", "init", "-q"], cwd=tw.root, check=True)
+        self.assertTrue(checkpoint.run(client)["committed"])
+        return tw, client
+
+    def committed(self, tw):
+        out = subprocess.run(["git", "show", "--name-only", "--format=", "HEAD"], cwd=tw.root, capture_output=True,
+                             text=True).stdout
+        return [line for line in out.splitlines() if line]
+
+    def holder_and_other(self, client):
+        from agentfactory import jobs
+
+        store = jobs.JobStore(client, support.load_flows())
+        holder = jobs.create(store, "enhancement", "Change that holds the draft", agent="sales", weight="standard")
+        data = store.load(holder["id"])
+        data["stage"] = "build"  # the stage where a job takes its agent's draft
+        atomic_write_json(store.job_dir(holder["id"]) / "job.json", data)
+        other = jobs.create(store, "decision", "Choose a thing", weight="standard")
+        self.assertTrue(jobs.holds_draft(store.flows, store.load(holder["id"])))
+        checkpoint.run(client)  # both jobs' first files are backed up: what follows is what changes next
+        return store, holder["id"], other["id"]
+
+    def test_job_checkpoint_leaves_other_jobs_files_alone(self):
+        tw, client = self.repo()
+        store, holder, mine = self.holder_and_other(client)
+        agent = client.agent_dir("sales")
+        (agent / "prompts" / "system.md").write_text("A prompt the holder is editing.\n", encoding="utf-8")
+        (client.jobs_dir / holder / "notes.md").write_text("The holder's notes.\n", encoding="utf-8")
+        (client.jobs_dir / mine / "notes.md").write_text("My notes.\n", encoding="utf-8")
+        (client.dir / "queue.md").write_text("- [ ] Something for later\n", encoding="utf-8")
+        result = checkpoint.run(client, job_id=mine, store=store)
+        self.assertTrue(result["committed"], result)
+        base = "clients/demo-shop/"
+        self.assertEqual(sorted(self.committed(tw)), [base + f"jobs/{mine}/notes.md", base + "queue.md"])
+        self.assertEqual(sorted(result["files"]), [base + f"jobs/{mine}/notes.md", base + "queue.md"])
+        self.assertEqual(sorted((h["path"], h["job"], h["files"]) for h in result["held_back"]),
+                         [("agents/sales", holder, 1), (f"jobs/{holder}", holder, 1)])
+        # The holder's own checkpoint takes its folder and the agent's.
+        result = checkpoint.run(client, job_id=holder, store=store)
+        self.assertEqual(sorted(self.committed(tw)), [base + "agents/sales/prompts/system.md",
+                                                      base + f"jobs/{holder}/notes.md"])
+        self.assertEqual(result["held_back"], [])
+
+    def test_also_takes_a_held_file_on_purpose(self):
+        tw, client = self.repo()
+        store, holder, mine = self.holder_and_other(client)
+        (client.agent_dir("sales") / "tests" / "SC-001-handoff-on-request.md").write_text("changed\n", encoding="utf-8")
+        (client.agent_dir("sales") / "prompts" / "system.md").write_text("still being edited\n", encoding="utf-8")
+        rel = "agents/sales/tests/SC-001-handoff-on-request.md"
+        result = checkpoint.run(client, job_id=mine, store=store, also=[rel])
+        self.assertEqual(self.committed(tw), ["clients/demo-shop/" + rel])
+        self.assertEqual([(h["path"], h["files"]) for h in result["held_back"]], [("agents/sales", 1)])
+        with self.assertRaises(Refused):
+            checkpoint.run(client, job_id=mine, store=store, also=["../outside.txt"])
+
+    def test_without_a_job_nothing_is_held_back(self):
+        tw, client = self.repo()
+        store, holder, mine = self.holder_and_other(client)
+        (client.agent_dir("sales") / "prompts" / "system.md").write_text("edited\n", encoding="utf-8")
+        result = checkpoint.run(client)
+        self.assertEqual(result["held_back"], [])
+        self.assertIn("clients/demo-shop/agents/sales/prompts/system.md", self.committed(tw))
+
+    def test_cli_reports_what_it_held_back(self):
+        tw, client = self.repo()
+        store, holder, mine = self.holder_and_other(client)
+        (client.jobs_dir / holder / "notes.md").write_text("The holder's notes.\n", encoding="utf-8")
+        (client.dir / "queue.md").write_text("- [ ] Something\n", encoding="utf-8")
+        code, out, _ = support.run_main(["checkpoint", "--job", mine], client.dir)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([h["job"] for h in out["held_back"]], [holder])
+
+
+class ScanTests(support.WorkspaceTestCase):
+    def test_reserved_example_addresses_are_not_personal_data(self):
+        from agentfactory import scan
+
+        lines = ["Write to ana@example.com or ana@mail.example.org", "or ana@shop.test", "or ana@x.invalid",
+                 "or ana@localhost.localhost", "or ana@real-shop.com.ar", "or ana@myexample.com"]
+        found = [f["line"] for f in scan.scan_text("\n".join(lines)) if f["pattern"] == "email-address"]
+        self.assertEqual(found, [5, 6])
+
+    def test_personal_warnings_are_grouped_by_file(self):
+        tw = self.make_workspace()
+        client = tw.add_client()
+        (client.dir / "notes.md").write_text("Call +54 11 5555 1234\nMail ana@real-shop.com.ar\n", encoding="utf-8")
+        (client.dir / "other.md").write_text("Mail bo@real-shop.com.ar\n", encoding="utf-8")
+        code, out, _ = support.run_main(["scan"], client.dir)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(out["personal"]), 3)
+        self.assertEqual([(f["file"], f["count"]) for f in out["personal_files"]], [("notes.md", 2), ("other.md", 1)])
+        self.assertEqual(out["personal_files"][0]["patterns"], ["phone-number", "email-address"])
 
 
 if __name__ == "__main__":

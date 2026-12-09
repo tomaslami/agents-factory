@@ -43,7 +43,7 @@ Every `--reason`, `--note`, title and `queue add` line below is an English place
 
 ## Failure handling
 
-- **`checkpoint` exits 2** because `scan` found a secret → do not commit around it. Run `agentfactory scan`, show the owner the file and line (never the value), remove the secret from the file (credentials live in n8n), and run `checkpoint` again. Personal-data warnings are shown to the owner and fixed the same way when they are real.
+- **`checkpoint` exits 2** because `scan` found a secret → do not commit around it. Run `agentfactory scan`, show the owner the file and line (never the value), remove the secret from the file (credentials live in n8n), and run `checkpoint` again. Personal-data warnings come grouped by file (`personal_files`): show the owner the files, not every line. An e-mail address at a reserved example domain (`example.com`, `.test`, `.invalid`…) is never reported, so a warning means something that looks real; fix it the same way when it is, and when it is a prompt's own example, use an invented address at `example.com` instead. `agentfactory checkpoint --job <id>` takes only what the job may take: the files of another open job, or of an agent whose draft another job holds, are listed in `held_back` and wait for that job's own checkpoint; name a file on purpose with `--also <path>` only when this job changed it.
 - **Backup mode is not `git`** → `checkpoint` does nothing and succeeds; nothing to handle.
 - **A business fact the owner has not confirmed** → write it with `(unconfirmed)` and add the question to `learnings.md`; never present an inference as fact.
 - **The post-delivery check shows the problem continues** → tell the owner and open a new `incident` job whose request quotes this one.

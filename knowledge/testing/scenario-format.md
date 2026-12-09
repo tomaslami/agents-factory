@@ -34,7 +34,7 @@ A new customer. Business hours.
 | Field | Meaning |
 |---|---|
 | `level` | `plumbing`: `test_workflow` with pinned data, no model call, no external call. `behavior`: `execute_workflow` in manual mode through the test door, real model, real tools. `manual`: cannot run through the connector (for example a path with human approval); a person runs it |
-| `status` | `draft` (not runnable, never in an exam), `active`, `retired` |
+| `status` | `draft` (not runnable, never in an exam), `active`, `paused` (excused from running by an accepted decision named in `waived_by`; the gate warns every time), `retired` |
 | `base` | The base scenario this file implements (`base-scenarios.md`). Optional `waived_by: <decision id>` on a base scenario that does not apply |
 | `runs` | Optional; overrides the project's runs per scenario |
 | `trigger` | Optional, plumbing only: the trigger node to start from (default: the first trigger) |
