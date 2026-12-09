@@ -75,6 +75,20 @@ class StoreTests(support.WorkspaceTestCase):
         self.assertEqual(captures.key_for_input({"executionId": "e1"}), "e1")
         self.assertNotIn("/", captures.key_for_input({"workflowId": "a/b"}))
 
+    def test_partial_input_finds_a_capture_named_after_another_id(self):
+        """A real ``get_workflow_execution`` input carries both ids and is named after the workflow; a partial
+        input with the execution id alone must still find it."""
+        real = {"workflowId": "wfDemo001", "executionId": "exec-501", "includeData": True}
+        made = self.tw.capture("get_workflow_execution", real)
+        self.assertEqual(made.key, "wfDemo001")
+        found = captures.find_by_input(self.tw.ws, "get_workflow_execution", {"executionId": "exec-501"}, exact=False)
+        self.assertEqual(found.path, made.path)
+        found = captures.find_by_input(self.tw.ws, "get_workflow_execution", {"workflowId": "wfDemo001"}, exact=False)
+        self.assertEqual(found.path, made.path)
+        self.assertEqual(captures.find_by_input(self.tw.ws, "get_workflow_execution", real).path, made.path)
+        self.assertIsNone(captures.find_by_input(self.tw.ws, "get_workflow_execution", {"executionId": "exec-999"},
+                                                 exact=False))
+
     def test_since_is_exclusive_and_freshness(self):
         now = utc_now().replace(microsecond=0)
         old = self.tw.capture("search_workflows", at=now - _dt.timedelta(minutes=20))
@@ -136,11 +150,24 @@ class ImportTests(support.WorkspaceTestCase):
         with self.assertRaises(Refused):
             captures.import_capture(self.tw.ws, "get_workflow_details", {"workflowId": "other"}, file)
         exec_file = support.CONNECTOR / "get_workflow_execution.json"
-        captures.import_capture(self.tw.ws, "get_workflow_execution", '{"executionId": "exec-501"}', exec_file)
+        real = '{"workflowId": "wfDemo001", "executionId": "exec-501", "includeData": true}'
+        captures.import_capture(self.tw.ws, "get_workflow_execution", real, exec_file)
         stored = captures.newest(self.tw.ws, tool="get_workflow_execution").data
         self.assertNotIn("resumeToken", json.dumps(stored))
+        self.assertEqual(captures.newest(self.tw.ws, tool="get_workflow_execution", key="wfDemo001").data["input"],
+                         {"workflowId": "wfDemo001", "executionId": "exec-501", "includeData": True})
         with self.assertRaises(Refused):
-            captures.import_capture(self.tw.ws, "get_workflow_execution", {"executionId": "exec-999"}, exec_file)
+            captures.import_capture(self.tw.ws, "get_workflow_execution",
+                                    {"workflowId": "wfDemo001", "executionId": "exec-999"}, exec_file)
+
+    def test_import_of_an_old_form_fetch_is_named_after_the_execution(self):
+        """The input with the execution id alone still imports; the real input (both ids) is named after the
+        workflow, because ``workflowId`` comes first in ``key_for_input``."""
+        exec_file = support.CONNECTOR / "get_workflow_execution.json"
+        captures.import_capture(self.tw.ws, "get_workflow_execution", '{"executionId": "exec-501"}', exec_file)
+        self.assertEqual(captures.newest(self.tw.ws, tool="get_workflow_execution").key, "exec-501")
+        self.assertEqual(captures.key_for_input({"workflowId": "wfDemo001", "executionId": "exec-501",
+                                                 "includeData": True}), "wfDemo001")
 
     def test_import_refusals(self):
         bad = self.tmp / "bad.txt"

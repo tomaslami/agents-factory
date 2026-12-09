@@ -161,7 +161,8 @@ def default_input(tool: str) -> dict[str, Any]:
         "get_workflow_details": {"workflowId": "wfDemo001"},
         "get_workflow_version": {"workflowId": "wfDemo001", "versionId": "ver-001"},
         "get_workflow_history": {"workflowId": "wfDemo001"},
-        "get_workflow_execution": {"executionId": "exec-501"},
+        # The real connector takes both ids; ``includeData`` is what a fetch with run data adds.
+        "get_workflow_execution": {"workflowId": "wfDemo001", "executionId": "exec-501", "includeData": True},
         "search_workflow_executions": {"workflowId": "wfDemo001"},
         "create_workflow_from_code": {"code": "// invented"},
         "update_workflow": {"workflowId": "wfDemo001", "operations": [{"type": "updateNode"}]},

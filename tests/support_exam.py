@@ -155,6 +155,15 @@ def execution_response(execution_id: str, workflow_id: str = WF_MAIN, status: st
                      "executionData": {"runtimeData": {"source": "manual"}}}}
 
 
+def fetch_input(execution_id: str, response: dict[str, Any] | None = None, include_data: bool = True,
+                workflow_id: str | None = None) -> dict[str, Any]:
+    """The input of ``get_workflow_execution`` as the real connector takes it: ``workflowId`` and ``executionId``
+    (both required), ``includeData`` optional. The workflow id defaults to the one the response names."""
+    execution = (response or {}).get("execution") if isinstance(response, dict) else None
+    named = execution.get("workflowId") if isinstance(execution, dict) else None
+    return {"workflowId": workflow_id or named or WF_MAIN, "executionId": execution_id, "includeData": include_data}
+
+
 class FakeTester:
     """Writes the captures a dictated call would produce."""
 
@@ -171,7 +180,8 @@ class FakeTester:
         return self.tw.capture(call["tool"], call["input"], response, at=self.clock.tick(), ok=ok, agent_type=agent_type)
 
     def fetch(self, execution_id: str, response: dict[str, Any], include_data: bool = True):
-        return self.tw.capture("get_workflow_execution", {"executionId": execution_id, "includeData": include_data},
+        """The fetch the way the real connector takes it: both ids (the recorder names it after the workflow)."""
+        return self.tw.capture("get_workflow_execution", fetch_input(execution_id, response, include_data),
                                response, at=self.clock.tick(), agent_type="agentfactory:tester")
 
     def run(self, answer: dict[str, Any], replies: list[str] = ("Invented reply",), tools: list[str] = (),

@@ -315,6 +315,43 @@ class LoopTests(sx.ExamTestCase):
             self.record()
         self.assertEqual(self.record(execution=execution)["recorded"]["execution_id"], execution)
 
+    def test_record_takes_the_captures_a_real_session_leaves_on_disk(self):
+        """The state a real job waits in: the dictated call and its fetch are both captured, the fetch with the
+        input the connector takes (workflowId, executionId, includeData), so the recorder names it after the
+        workflow. ``exam record`` needs no new call."""
+        self.scenario("SC-001")
+        self.plan()
+        self.begin()
+        answer = self.next()
+        execution = self.tester.new_execution()
+        self.tester.call(answer["call"], {"executionId": execution})
+        fetch = self.tw.capture("get_workflow_execution",
+                                {"workflowId": sx.WF_MAIN, "executionId": execution, "includeData": True},
+                                sx.execution_response(execution), at=self.clock.tick(), agent_type="agentfactory:tester")
+        self.assertEqual(fetch.key, sx.WF_MAIN)
+        before = len(list(support.captures.iter_captures(self.tw.ws)))
+        rec = self.record()
+        self.assertEqual(rec["recorded"]["execution_id"], execution)
+        self.assertEqual(len(list(support.captures.iter_captures(self.tw.ws))), before)
+        self.assertEqual(self.evidence("SC-001")["turns"][0]["capture"], fetch.rel)
+        self.assertEqual(self.next()["run"], 2)
+
+    def test_record_takes_an_old_form_fetch(self):
+        """A fetch brought in with ``captures import`` and the execution id alone is named after the execution."""
+        self.scenario("SC-001")
+        self.plan()
+        self.begin()
+        answer = self.next()
+        execution = self.tester.new_execution()
+        self.tester.call(answer["call"], {"executionId": execution})
+        doc = support.captures.build_capture("get_workflow_execution", {"executionId": execution, "includeData": True},
+                                             sx.execution_response(execution), at=self.clock.tick(), imported=True,
+                                             instance="main")
+        support.captures.write_capture(self.tw.ws, doc, self.clock.now)
+        rec = self.record()
+        self.assertEqual(rec["recorded"]["execution_id"], execution)
+        self.assertTrue(self.evidence("SC-001")["imported"])
+
     def test_budget_stop(self):
         project = read_json(self.client.dir / "project.json")
         project["exam"]["max_executions_per_run"] = 2
@@ -754,9 +791,9 @@ class ResultTests(sx.ExamTestCase):
         answer = self.next()
         execution = self.tester.new_execution()
         self.tester.call(answer["call"], {"executionId": execution})
-        doc = support.captures.build_capture("get_workflow_execution", {"executionId": execution, "includeData": True},
-                                             sx.execution_response(execution), at=self.clock.tick(), imported=True,
-                                             instance="main")
+        response = sx.execution_response(execution)
+        doc = support.captures.build_capture("get_workflow_execution", sx.fetch_input(execution, response),
+                                             response, at=self.clock.tick(), imported=True, instance="main")
         support.captures.write_capture(self.tw.ws, doc, self.clock.now)
         self.record()
         self.end()

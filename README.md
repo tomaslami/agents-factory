@@ -42,7 +42,7 @@ claude plugin install agentfactory@agents-factory --scope project
 claude plugin marketplace update agents-factory
 ```
 
-Released versions carry a tag (`v0.1.0` is the first; this is `0.2.0`, which adds the board).
+Released versions carry a tag (`v0.1.0` is the first; `0.2.0` added the board; this is `0.2.1`, which fixes `exam record` never finding the execution a real session fetched).
 
 To try or develop it from a local copy without installing, point Claude Code at the folder:
 

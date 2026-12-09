@@ -189,7 +189,7 @@ In `full` and `by-risk` modes, after build (or on entering verify in `go-live`):
 
 1. `agentfactory export take --job <id> --as draft`.
 2. `agentfactory exam plan --job <id>` writes `exam-plan.json`: the mode (`full` or `light`, chosen with the gate's own rule), the scenarios in order, the runs, the budget, and the hash of every scenario and fixture. **From here the scenarios are frozen**: a later change to any of them fails the gate. If it refuses a scenario with an unresolved reference (a tool, node or fixture the build did not create or declare), loop back to build with that reason (§11): the builder resolves it, never by changing the scenario. Read the plan: scenarios that will be `skipped: no-test-door` mean behavior is untested and the risk is red; tell the owner.
-3. Dispatch the `tester` with `Phase: exam`. It makes the fresh reads, runs `exam begin`, then repeats: `exam next` → the dictated call, exactly → `get_workflow_execution` with `includeData: true` once the execution ended → `exam record`; until `done` or `stop`; then fresh reads again and `exam end`. One exam at a time per workspace.
+3. Dispatch the `tester` with `Phase: exam`. It makes the fresh reads, runs `exam begin`, then repeats: `exam next` → the dictated call, exactly → `get_workflow_execution` with the call's `workflowId`, the returned `executionId` and `includeData: true` once the execution ended → `exam record`; until `done` or `stop`; then fresh reads again and `exam end`. One exam at a time per workspace.
    - `DONE raw/evidence/` → continue.
    - `BLOCKED exam budget exhausted …` → the gate will fail on it (`stages/verify.md`).
    - `BLOCKED exam void …` → something edited a workflow during the exam (`stages/verify.md`).

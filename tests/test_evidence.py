@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as _dt
 import unittest
 
 import support
@@ -192,6 +193,15 @@ class AcceptTests(support.WorkspaceTestCase):
     def accept(self, **kwargs):
         return evidence.accept(self.tw.ws, self.call, since=self.dictated, **kwargs)
 
+    def fetches(self, key):
+        """The ``get_workflow_execution`` captures whose file name carries ``key``."""
+        return list(support.captures.iter_captures(self.tw.ws, tool="get_workflow_execution", key=key))
+
+    def assert_fetch_fix(self, fix, execution):
+        """A refusal that tells the tester how to fetch names both ids: the connector's tool needs them."""
+        for part in (f"workflowId {sx.WF_MAIN}", f"executionId {execution}", "includeData: true"):
+            self.assertIn(part, fix)
+
     def test_accepted(self):
         execution = self.tester.run({"call": self.call})
         got = self.accept()
@@ -227,13 +237,60 @@ class AcceptTests(support.WorkspaceTestCase):
 
     def test_execution_not_fetched_or_without_data(self):
         execution = self.tester.run({"call": self.call}, fetch=False)
-        with self.assertRaises(Refused):
+        with self.assertRaises(Refused) as ctx:
             self.accept()
+        self.assert_fetch_fix(ctx.exception.fix, execution)
         self.tester.fetch(execution, {"execution": {"id": execution, "workflowId": sx.WF_MAIN, "status": "success"}},
                           include_data=False)
         with self.assertRaises(Refused) as ctx:
             self.accept()
-        self.assertIn("includeData", ctx.exception.fix)
+        self.assertIn("without its data", ctx.exception.message)
+        self.assert_fetch_fix(ctx.exception.fix, execution)
+
+    def test_real_fetch_is_named_after_the_workflow(self):
+        """The connector takes workflowId and executionId and the recorder names a capture after the workflow
+        first, so a real fetch is not named after the execution: the lookup cannot rely on the file name."""
+        execution = self.tester.run({"call": self.call})
+        (fetch,) = self.fetches(sx.WF_MAIN)
+        self.assertEqual(fetch.input, {"workflowId": sx.WF_MAIN, "executionId": execution, "includeData": True})
+        self.assertEqual(self.fetches(execution), [])
+        self.assertEqual(self.accept()["execution_id"], execution)
+
+    def test_old_form_fetch_named_after_the_execution_is_still_accepted(self):
+        """An input with the execution id alone (older imports) is named after the execution."""
+        execution = self.tester.new_execution()
+        self.tester.call(self.call, {"executionId": execution})
+        response = sx.execution_response(execution)
+        doc = support.captures.build_capture("get_workflow_execution", {"executionId": execution, "includeData": True},
+                                             response, at=self.clock.tick(), imported=True, instance="main")
+        support.captures.write_capture(self.tw.ws, doc, self.clock.now)
+        self.assertEqual(len(self.fetches(execution)), 1)
+        self.assertEqual(self.fetches(sx.WF_MAIN), [])
+        got = self.accept()
+        self.assertEqual(got["execution_id"], execution)
+        self.assertTrue(got["imported"])
+
+    def test_fetch_of_another_execution_of_the_workflow_is_not_taken(self):
+        """Every fetch of the workflow shares one file key now: the execution id in the response decides."""
+        execution = self.tester.run({"call": self.call}, fetch=False)
+        other = self.tester.new_execution()
+        self.tester.fetch(other, sx.execution_response(other))
+        with self.assertRaises(Refused) as ctx:
+            self.accept()
+        self.assertIn(f"No capture of execution {execution}", ctx.exception.message)
+        self.tester.fetch(execution, sx.execution_response(execution))
+        self.assertEqual(self.accept()["execution_id"], execution)
+
+    def test_fetch_older_than_the_dictated_call_is_ignored(self):
+        """The execution was started by the dictated call, so its fetch is looked for from that call on."""
+        execution = self.tester.new_execution()
+        response = sx.execution_response(execution)
+        self.tw.capture("get_workflow_execution", sx.fetch_input(execution, response), response,
+                        at=self.clock.now - _dt.timedelta(minutes=5), agent_type="agentfactory:tester")
+        self.tester.call(self.call, {"executionId": execution})
+        with self.assertRaises(Refused) as ctx:
+            self.accept()
+        self.assertIn(f"No capture of execution {execution}", ctx.exception.message)
 
     def test_other_workflow(self):
         self.tester.run({"call": self.call}, workflow_id="wfSomethingElse")
@@ -242,10 +299,11 @@ class AcceptTests(support.WorkspaceTestCase):
         self.assertIn("belongs to workflow", ctx.exception.message)
 
     def test_not_ended(self):
-        self.tester.run({"call": self.call}, status="running")
+        execution = self.tester.run({"call": self.call}, status="running")
         with self.assertRaises(Refused) as ctx:
             self.accept()
         self.assertIn("has not ended", ctx.exception.message)
+        self.assert_fetch_fix(ctx.exception.fix, execution)
 
     def test_already_used(self):
         execution = self.tester.run({"call": self.call})
@@ -256,9 +314,9 @@ class AcceptTests(support.WorkspaceTestCase):
     def test_imported(self):
         execution = self.tester.new_execution()
         self.tester.call(self.call, {"executionId": execution})
-        doc = support.captures.build_capture("get_workflow_execution", {"executionId": execution, "includeData": True},
-                                             sx.execution_response(execution), at=self.clock.tick(), imported=True,
-                                             instance="main")
+        response = sx.execution_response(execution)
+        doc = support.captures.build_capture("get_workflow_execution", sx.fetch_input(execution, response),
+                                             response, at=self.clock.tick(), imported=True, instance="main")
         support.captures.write_capture(self.tw.ws, doc, self.clock.now)
         self.assertTrue(self.accept()["imported"])
 

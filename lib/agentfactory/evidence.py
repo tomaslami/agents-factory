@@ -21,6 +21,13 @@ Acceptance (last paragraph of 8.1): the capture of the call that started the
 execution is found by the input the CLI dictated; the execution belongs to the
 workflow that call named; it ended; it was not already used by another run.
 
+The fetch of the execution is found by what the capture says, never by its file
+name: the connector's ``get_workflow_execution`` takes ``workflowId`` *and*
+``executionId``, so the recorder names the file after the workflow
+(``captures.key_for_input``), while an input with the execution id alone (an
+older import) is named after the execution. Either way the capture is the one
+whose response carries the execution id (SPEC 7.2).
+
 Check result (one per ``Then`` line, plus the implied ``status: success``)::
 
     {"check": "tool_called", "value": "derivar_a_humano", "scope": "any" | "all" | "turn 2",
@@ -293,6 +300,11 @@ def _parse(value: Any) -> _dt.datetime | None:
     return parse_iso(value)
 
 
+def _fetch_call(workflow_id: str, execution_id: str) -> str:
+    """The fetch a tester must make, as the refusals name it: the connector's tool takes both ids."""
+    return f"get_workflow_execution with workflowId {workflow_id}, executionId {execution_id} and includeData: true"
+
+
 def accept(ws: Any, call: dict[str, Any], execution_id: str | None = None, used_ids: set[str] | None = None,
            used_paths: set[str] | None = None, since: Any = None) -> dict[str, Any]:
     """Find and accept the evidence of one dictated call. Raises :class:`Refused` when it cannot.
@@ -336,7 +348,10 @@ def accept(ws: Any, call: dict[str, Any], execution_id: str | None = None, used_
                       fix="Make the dictated call again; one execution counts for one step only.")
     exec_ref = None
     partial = None
-    for ref in captures.iter_captures(ws, tool="get_workflow_execution", key=found_id):
+    # No key: the file name is the workflow id for a real fetch and the execution id for an old one. What
+    # selects the capture is its tool and the execution id in its response. The execution was started by the
+    # dictated call, so its fetch is no older than that call: the scan starts where the call lookup does.
+    for ref in captures.iter_captures(ws, tool="get_workflow_execution", since=since_dt):
         if not ref.ok or ref.rel in used_paths:
             continue
         response = ref.response
@@ -351,10 +366,10 @@ def accept(ws: Any, call: dict[str, Any], execution_id: str | None = None, used_
     if exec_ref is None:
         if partial is not None:
             raise Refused(f"Execution {found_id} was fetched without its data.",
-                          fix=f"Fetch it with get_workflow_execution, executionId {found_id} and includeData: true.")
+                          fix=f"Fetch it with {_fetch_call(workflow_id, found_id)}.")
         raise Refused(f"No capture of execution {found_id} with its data.",
-                      fix=f"Wait for it to end, then call get_workflow_execution with executionId {found_id} and "
-                          "includeData: true, and run `exam record` again.")
+                      fix=f"Wait for it to end, then call {_fetch_call(workflow_id, found_id)}, and run "
+                          "`exam record` again.")
     meta = execution_meta(exec_ref.response)
     if meta["workflow_id"] != workflow_id:
         raise Refused(f"Execution {found_id} belongs to workflow {meta['workflow_id']}, not to {workflow_id}, "
@@ -362,7 +377,8 @@ def accept(ws: Any, call: dict[str, Any], execution_id: str | None = None, used_
                       fix="Pass the execution id of the dictated call, or make the dictated call again.")
     if not meta["ended"]:
         raise Refused(f"Execution {found_id} has not ended (status {meta['status']}).",
-                      fix=f"Wait, fetch it again with includeData: true, then run `exam record`.")
+                      fix=f"Wait for it to end, fetch it again with {_fetch_call(workflow_id, found_id)}, then run "
+                          "`exam record`.")
     return {"execution_id": found_id, "response": exec_ref.response, "capture": exec_ref.rel,
             "call_capture": call_ref.rel,
             "imported": exec_ref.data.get("imported") is True or call_ref.data.get("imported") is True}
