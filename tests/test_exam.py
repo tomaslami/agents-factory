@@ -705,8 +705,8 @@ class ResultTests(sx.ExamTestCase):
         self.assertTrue(res["valid"], res["problems"])
         self.assertEqual((res["exists"], res["ended"], res["void"], res["frozen_changed"], res["versions"]),
                          (True, True, False, [], {"main": "ver-010"}))
-        self.assertEqual(res["block"], {"mode": "full", "scenarios": 1, "passed": 1, "failed": [], "skipped": [],
-                                        "manual": [], "executions": 1,
+        self.assertEqual(res["block"], {"mode": "full", "scenarios": 1, "passed": 1, "failed": [], "known_failing": [],
+                                        "skipped": [], "manual": [], "executions": 1,
                                         "tokens": {"input": 100, "output": 10, "cache_read": None},
                                         "budget_exhausted": False, "imported_evidence": 0,
                                         "untested_behavior": False, "uncalibrated_questions": [],
