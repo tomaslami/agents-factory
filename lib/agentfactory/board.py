@@ -852,8 +852,10 @@ def _open_items(data: ClientData, brief: list[dict[str, Any]], agents: list[dict
         if summary["status"] != "live":
             continue
         exam = summary["exam"]
+        # ``skipped`` counts the behavior scenarios that had no test door; an untested exam with none of them is
+        # a manual scenario the owner recorded as not run.
         cause = ("no-test-door" if not summary["test_door"] else "never-examined" if exam is None
-                 else "skipped" if exam.get("untested_behavior") else None)
+                 else ("not-run" if exam.get("skipped") == 0 else "skipped") if exam.get("untested_behavior") else None)
         if cause:
             add("untested-behavior", summary["slug"], None, None, (summary["live"] or {}).get("at"), {"cause": cause})
     for summary in agents:

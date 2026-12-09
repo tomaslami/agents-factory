@@ -277,6 +277,29 @@ class EnhancementGateTest(GateTestMixin, sg.GateCase):
                 self.assertFalse(verdict["pass"])
                 self.assertIn(fragment, joined(verdict))
 
+    def test_manual_not_run_is_untested_behavior(self):
+        """A manual scenario nobody could run: not a failure, but the gate cannot call that behavior tested."""
+        self.fx.edit_project(lambda p: p["publish"].update(auto_publish_risks=["green", "yellow", "red"]))
+        self.fx.rebaseline()
+        # Red risk asks for a full exam, as it does for a skipped behavior scenario.
+        self.fx.edit_exam_plan(lambda p: (p["scenarios"].append(
+            {"id": "SC-009", "file": "agents/sales/tests/SC-009-x.md", "level": "manual", "runs": 1, "tags": [],
+             "selected_by": ["full"], "steps": 1, "judge": 0, "skipped": None}), p.update(mode="full")))
+        self.fx.edit_exam_state(lambda s: s.setdefault("manual", {}).update(
+            {"SC-009": {"result": "not-run", "by": "Owner Demo", "at": "2026-12-08T10:05:00Z",
+                        "reason": "There is no test environment for the invoicing system"}}))
+        verdict = self.fx.gate()
+        self.assertPasses(verdict)
+        self.assertEqual(verdict["risk"], "red")
+        self.assertTrue(verdict["exam"]["untested_behavior"])
+        self.assertEqual(verdict["exam"]["failed"], [])
+        self.assertIn("untested-behavior", [c["kind"] for c in verdict["changes"]])
+        self.assertIn({"scenario": "SC-009", "level": "manual", "runs": 1, "passed": 0, "result": "manual-not-run"},
+                      verdict["exam"]["results"])
+        self.assertTrue(any("SC-009" in w and "no test environment" in w for w in verdict["warnings"]),
+                        verdict["warnings"])
+        self.assertFalse(verdict["can_auto_publish"])
+
     def test_lock_held_is_refused(self):
         path = self.fx.ws.locks_dir / lock.GATE_LOCK
         path.parent.mkdir(parents=True, exist_ok=True)

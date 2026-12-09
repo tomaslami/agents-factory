@@ -522,8 +522,8 @@ const T = {
   source: { 'owner': 'el dueño', 'inferred': 'deducido', 'mixed': 'mixto' },
   ruleStatus: { 'proposed': 'propuesta', 'active': 'activa', 'deprecated': 'retirada' },
   level: { 'plumbing': 'cañería', 'behavior': 'comportamiento', 'manual': 'manual' },
-  scenStatus: { 'draft': 'borrador', 'active': 'activo', 'retired': 'retirado' },
-  result: { 'pass': 'pasó', 'fail': 'falló', 'skipped': 'salteado', 'manual-pass': 'confirmado', 'manual-fail': 'no pasó (manual)', 'missing': 'sin resultado' },
+  scenStatus: { 'draft': 'borrador', 'active': 'activo', 'paused': 'en pausa', 'retired': 'retirado' },
+  result: { 'pass': 'pasó', 'fail': 'falló', 'skipped': 'salteado', 'manual-pass': 'confirmado', 'manual-fail': 'no pasó (manual)', 'manual-not-run': 'no se corrió (manual)', 'missing': 'sin resultado' },
   releaseKind: { 'release': 'Publicación', 'held': 'En espera', 'rollback': 'Vuelta atrás', 'adopted': 'Adopción', 'record': 'Registro' },
   openKind: {
     'untested-behavior': { one: 'agente sin probar', many: 'agentes sin probar', t: 'Comportamiento sin probar', d: 'Atiende gente y ningún examen comprueba lo que dice.', ok: 'Todo lo que atiende gente tiene examen de comportamiento' },
@@ -537,6 +537,7 @@ const T = {
     'no-test-door': 'No tiene puerta de pruebas',
     'never-examined': 'Nunca pasó un examen de comportamiento',
     'skipped': 'El último examen salteó lo que dice: no pudo usar la puerta de pruebas',
+    'not-run': 'Un escenario manual no se pudo correr: lo que dice quedó sin probar',
   },
   lens: {
     'workflow': { t: 'Flujo', d: 'Estructura, manejo de errores y orden del flujo.' },
@@ -1679,7 +1680,7 @@ function pips(plan, stage, status) {
 function squares(results) {
   return h('span', { class: 'squares', 'aria-hidden': 'true' }, results.map((r) => {
     const res = r.result;
-    const cls = res === 'fail' || res === 'manual-fail' ? 'fail' : res === 'skipped' ? 'skip' : res === 'manual-pass' ? 'manual' : res === 'missing' || !res ? 'missing' : '';
+    const cls = res === 'fail' || res === 'manual-fail' ? 'fail' : res === 'skipped' || res === 'manual-not-run' ? 'skip' : res === 'manual-pass' ? 'manual' : res === 'missing' || !res ? 'missing' : '';
     return h('span', { class: cls + (r.new ? ' new' : '') });
   }));
 }

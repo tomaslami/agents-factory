@@ -10,7 +10,7 @@ import unittest
 import support
 import support_exam as sx
 from agentfactory import exam, jobs, lock as lockmod
-from agentfactory.errors import Refused
+from agentfactory.errors import Refused, UsageError
 from agentfactory.util import atomic_write_text, iso, read_json
 
 
@@ -525,6 +525,45 @@ class ManualTests(sx.ExamTestCase):
         self.plan()
         with self.assertRaises(Refused):
             exam.record_manual(self.store, self.job["id"], "SC-001", "pass", "Owner Demo")
+
+    def test_manual_not_run_is_untested_not_failed(self):
+        """Nobody can run the scenario today: say so, with the reason. It is neither a pass nor a failure."""
+        self.scenario("SC-001", "manual", level="manual")
+        self.plan()
+        self.begin()
+        self.assertTrue(self.next()["done"])
+        self.end()
+        with self.assertRaises(UsageError):
+            exam.record_manual(self.store, self.job["id"], "SC-001", "not-run", "Owner Demo")
+        with self.assertRaises(UsageError):
+            exam.record_manual(self.store, self.job["id"], "SC-001", "not-run", "Owner Demo", reason="   ")
+        out = exam.record_manual(self.store, self.job["id"], "SC-001", "not-run", "Owner Demo",
+                                 reason="There is no test environment for the invoicing system",
+                                 now=self.clock.tick())
+        self.assertEqual(out["reason"], "There is no test environment for the invoicing system")
+        res = self.result()
+        self.assertTrue(res["valid"], res["problems"])
+        block = res["block"]
+        self.assertEqual(block["failed"], [])
+        self.assertEqual(block["passed"], 0)
+        self.assertTrue(block["untested_behavior"])
+        self.assertEqual(block["manual"], [{"scenario": "SC-001", "result": "not-run", "by": "Owner Demo",
+                                            "reason": "There is no test environment for the invoicing system"}])
+        self.assertEqual(block["results"], [{"scenario": "SC-001", "level": "manual", "runs": 1, "passed": 0,
+                                             "result": "manual-not-run"}])
+        # A later answer replaces it.
+        exam.record_manual(self.store, self.job["id"], "SC-001", "pass", "Owner Demo", now=self.clock.tick())
+        block = self.result()["block"]
+        self.assertFalse(block["untested_behavior"])
+        self.assertEqual([r["result"] for r in block["results"]], ["manual-pass"])
+
+    def test_not_recorded_message_names_not_run(self):
+        self.scenario("SC-001", "manual", level="manual")
+        self.plan()
+        self.begin()
+        self.next()
+        self.end()
+        self.assertTrue(any("pass|fail|not-run" in p for p in self.result()["problems"]))
 
 
 class BaselineTests(sx.ExamTestCase):

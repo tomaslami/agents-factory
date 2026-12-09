@@ -40,7 +40,7 @@ KINDS = set(jobs.STATUS_KINDS) | {"blocked"}
 OUTCOMES = {"published", "rollback", "adopted", "held", "recorded", "not-delivered", "split"}
 OPEN_KINDS = ("untested-behavior", "debt", "blocked", "unenforced-rule", "held", "brief")
 BRIEF_STATUSES = {"present", "partial", "draft", "stale", "missing"}
-RESULTS = {"pass", "fail", "skipped", "manual-pass", "manual-fail", "missing"}
+RESULTS = {"pass", "fail", "skipped", "manual-pass", "manual-fail", "manual-not-run", "missing"}
 EVENTS = {"created", "advanced", "blocked", "back", "status", "resumed", "review", "approved", "settings-approved",
           "set", "split", "gate", "dirty-draft", "risk", "weight-upgraded", "delivery"}
 CHANGE_KINDS = {"node-added", "node-removed", "node-renamed", "node-moved", "node-parameters", "node-credentials",
@@ -355,7 +355,7 @@ class DemoBoardContract(unittest.TestCase):
         for item in state["open"]:
             self.assertEqual(set(item["detail"]), details[item["kind"]], item)
             if item["kind"] == "untested-behavior":
-                self.assertIn(item["detail"]["cause"], ("no-test-door", "never-examined", "skipped"))
+                self.assertIn(item["detail"]["cause"], ("no-test-door", "never-examined", "skipped", "not-run"))
             if item["kind"] in ("blocked", "unenforced-rule"):
                 self.assertIsInstance(item["title"], str)
             else:

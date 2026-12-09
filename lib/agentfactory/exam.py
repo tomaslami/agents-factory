@@ -11,7 +11,7 @@ Files in the job folder (beyond the spec's ``exam-plan.json``, ``judgments.jsonl
      "void_reason": null, "pending": null | {"scenario", "run", "step", "user", "call", "dictated_at"},
      "runs": {scenario: {run: {"user", "turns": [...], "outputs": [...], "imported"}}},
      "tally": {"executions": 0, "tokens": {"input": 0, "output": 0, "cache_read": null}},
-     "budget_exhausted": false, "manual": {scenario: {"result", "by", "at"}}}
+     "budget_exhausted": false, "manual": {scenario: {"result", "by", "at", "reason"?}}}
 
   ``runs`` holds only runs in progress; a complete run becomes an evidence file.
 * ``raw/exam-baseline-state.json`` -- the pending baseline call and its run in progress.
@@ -918,9 +918,16 @@ def baseline_result(store: Any, job: Any, scenario_id: str) -> dict[str, Any]:
 # Manual scenarios
 
 
+MANUAL_RESULTS = ("pass", "fail", "not-run")
+
+
 def record_manual(store: Any, job: Any, scenario: str, result_value: str, by: str,
-                  now: _dt.datetime | None = None) -> dict[str, Any]:
-    """``exam record-manual``: the owner's answer for one planned ``manual`` scenario."""
+                  now: _dt.datetime | None = None, reason: str | None = None) -> dict[str, Any]:
+    """``exam record-manual``: the owner's answer for one planned ``manual`` scenario.
+
+    ``not-run`` says nobody can run it honestly today; it needs a ``reason`` and counts as
+    untested behavior, not as a pass and not as a failure (SPEC 8.2, 8.6).
+    """
     now = _now(now)
     job = _job(store, job)
     job_dir = _job_dir(store, job)
@@ -931,15 +938,22 @@ def record_manual(store: Any, job: Any, scenario: str, result_value: str, by: st
     if entry.get("level") != "manual":
         raise Refused(f"{scenario} is a {entry.get('level')} scenario; only manual scenarios are recorded by hand.",
                       fix="Run it through `exam next` and `exam record`.")
-    if result_value not in ("pass", "fail"):
-        raise UsageError("--result is pass or fail.")
+    if result_value not in MANUAL_RESULTS:
+        raise UsageError("--result is pass, fail or not-run.")
     by = " ".join((by or "").split())
     if not by:
         raise UsageError("--by needs the name of the person who ran it.")
+    reason = " ".join((reason or "").split())
+    if result_value == "not-run" and not reason:
+        raise UsageError('--reason needs why nobody could run it, in the owner\'s words: --result not-run --reason "…".')
     state = _state(job_dir, plan_doc)
-    state.setdefault("manual", {})[scenario] = {"result": result_value, "by": by, "at": iso(now)}
+    entry_state: dict[str, Any] = {"result": result_value, "by": by, "at": iso(now)}
+    if reason:
+        entry_state["reason"] = reason
+    state.setdefault("manual", {})[scenario] = entry_state
     _save_state(job_dir, state)
-    return {"ok": True, "scenario": scenario, "result": result_value, "by": by, "at": iso(now)}
+    return {"ok": True, "scenario": scenario, "result": result_value, "by": by, "at": iso(now),
+            **({"reason": reason} if reason else {})}
 
 
 # ---------------------------------------------------------------------------
@@ -1143,7 +1157,8 @@ def calibration(agent_dir: Path) -> dict[str, Any]:
 
 
 def scenario_results(plan_doc: dict[str, Any], state: dict[str, Any], job_dir: Path) -> list[dict[str, Any]]:
-    """Per planned scenario: ``pass``, ``fail``, ``incomplete``, ``pending-judge``, ``skipped`` or ``not-recorded``."""
+    """Per planned scenario: ``pass``, ``fail``, ``incomplete``, ``pending-judge``, ``skipped``, ``not-recorded``
+    or, for a manual one the owner could not run, ``not-run``."""
     out = []
     for entry in plan_doc.get("scenarios") or []:
         item: dict[str, Any] = {"scenario": entry["id"], "level": entry.get("level"), "runs": []}
@@ -1153,7 +1168,8 @@ def scenario_results(plan_doc: dict[str, Any], state: dict[str, Any], job_dir: P
         if entry.get("level") == "manual":
             manual = (state.get("manual") or {}).get(entry["id"])
             if manual:
-                out.append({**item, "result": manual["result"], "by": manual.get("by"), "at": manual.get("at")})
+                out.append({**item, "result": manual["result"], "by": manual.get("by"), "at": manual.get("at"),
+                            **({"reason": manual["reason"]} if manual.get("reason") else {})})
             else:
                 out.append({**item, "result": "not-recorded"})
             continue
@@ -1198,8 +1214,8 @@ def result_entries(plan_doc: dict[str, Any], results: list[dict[str, Any]]) -> l
 
     ``runs`` is the number of planned runs and ``passed`` the number that passed.
     A scenario with no complete result (runs or Judge answers missing, a manual
-    scenario not recorded) is ``missing``; a manual one is ``manual-pass`` or
-    ``manual-fail``. Evidence under ``raw/`` is not kept: this list is the record.
+    scenario not recorded) is ``missing``; a manual one is ``manual-pass``,
+    ``manual-fail`` or ``manual-not-run``. Evidence under ``raw/`` is not kept: this list is the record.
     """
     planned = {e["id"]: e for e in plan_doc.get("scenarios") or [] if isinstance(e, dict) and e.get("id")}
     out = []
@@ -1207,7 +1223,7 @@ def result_entries(plan_doc: dict[str, Any], results: list[dict[str, Any]]) -> l
         entry = planned.get(item["scenario"]) or {}
         runs = entry.get("runs") if isinstance(entry.get("runs"), int) and entry.get("runs") > 0 else 1
         level = item.get("level")
-        if level == "manual" and item["result"] in ("pass", "fail"):
+        if level == "manual" and item["result"] in MANUAL_RESULTS:
             value = "manual-" + item["result"]
             passed = 1 if item["result"] == "pass" else 0
         else:
@@ -1275,7 +1291,8 @@ def result(store: Any, job: Any, draft_versions: dict[str, str] | None = None,
     if not_recorded:
         problems.append("Manual scenarios not recorded: " + ", ".join(not_recorded) +
                         f". A person runs them; record each with `agentfactory exam record-manual --job {jid} "
-                        "--scenario <id> --result pass|fail --by <name>`.")
+                        "--scenario <id> --result pass|fail|not-run --by <name>` (`not-run` also needs "
+                        '`--reason "…"`).')
     if state.get("budget_exhausted"):
         problems.append("The exam budget was spent before every run was recorded. Raise exam.max_tokens_per_run or "
                         "exam.max_executions_per_run in project.json with the owner, or plan fewer scenarios, then "
@@ -1288,16 +1305,18 @@ def result(store: Any, job: Any, draft_versions: dict[str, str] | None = None,
     tally = state.get("tally") or {}
     tokens = tally.get("tokens") or {}
     skipped = [{"scenario": r["scenario"], "reason": r["reason"]} for r in results if r["result"] == "skipped"]
+    not_run = [r for r in results if r["result"] == "not-run"]
     block = {
         "mode": plan_doc.get("mode"), "scenarios": len(results),
         "passed": sum(1 for r in results if r["result"] == "pass"), "failed": failed, "skipped": skipped,
-        "manual": [{"scenario": r["scenario"], "result": r["result"], "by": r.get("by")}
+        "manual": [{"scenario": r["scenario"], "result": r["result"], "by": r.get("by"),
+                    **({"reason": r["reason"]} if r.get("reason") else {})}
                    for r in results if r["level"] == "manual"],
         "executions": tally.get("executions") or 0,
         "tokens": {"input": tokens.get("input") or 0, "output": tokens.get("output") or 0,
                    "cache_read": tokens.get("cache_read")},
         "budget_exhausted": bool(state.get("budget_exhausted")), "imported_evidence": imported,
-        "untested_behavior": any(s["reason"] == "no-test-door" for s in skipped),
+        "untested_behavior": any(s["reason"] == "no-test-door" for s in skipped) or bool(not_run),
         "uncalibrated_questions": calib["uncalibrated"],
         "results": result_entries(plan_doc, results),
     }
@@ -1472,8 +1491,9 @@ def register(sub: Any, common: Any) -> None:
     p = leaf(g, "record-manual", "Record a person's result for a manual scenario.", common)
     p.add_argument("--job", required=True)
     p.add_argument("--scenario", required=True)
-    p.add_argument("--result", required=True, choices=["pass", "fail"])
+    p.add_argument("--result", required=True, choices=list(MANUAL_RESULTS))
     p.add_argument("--by", required=True)
+    p.add_argument("--reason", help="Why nobody could run it (required with --result not-run).")
     p.set_defaults(handler=_h_record_manual)
     p = leaf(g, "status", "Where the exam stands.", common)
     p.add_argument("--job", required=True)
@@ -1537,7 +1557,7 @@ def _h_judge(ctx: Any) -> tuple[Any, int, str]:
 
 def _h_record_manual(ctx: Any) -> tuple[Any, int, str]:
     a = ctx.args
-    out = record_manual(_store(ctx), _jid(ctx), a.scenario, a.result, a.by)
+    out = record_manual(_store(ctx), _jid(ctx), a.scenario, a.result, a.by, reason=getattr(a, "reason", None))
     return out, 0, f"{a.scenario}: {a.result} (by {out['by']})."
 
 
