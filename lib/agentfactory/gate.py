@@ -80,7 +80,8 @@ def _empty_counts() -> dict[str, int]:
 
 
 def _empty_exam() -> dict[str, Any]:
-    return {"mode": None, "scenarios": 0, "passed": 0, "failed": [], "skipped": [], "manual": [], "executions": 0,
+    return {"mode": None, "scenarios": 0, "passed": 0, "failed": [], "known_failing": [], "skipped": [],
+            "manual": [], "executions": 0,
             "tokens": {"input": 0, "output": 0, "cache_read": None}, "budget_exhausted": False,
             "imported_evidence": 0, "untested_behavior": False, "uncalibrated_questions": [], "results": []}
 
@@ -605,9 +606,18 @@ def judge_exam(store: Any, job: dict[str, Any], agent: dict[str, Any], gate_mode
         return gate_mode, _empty_exam(), [], []
     required = _exam.required_mode(gate_mode, agent.get("status"), risk) or "full"
     versions = {key: e.get("version_id") for key, e in drafts.items()}
-    found = _exam.result(store, job, versions, required)
+    known = {e["scenario"]: e for e in _debt.scenario_entries(_debt.load(store.client.dir, job["agent"]))}
+    found = _exam.result(store, job, versions, required, known_failing=set(known))
     block = dict(found["block"])
     warnings = []
+    passed_ids = {r.get("scenario") for r in block.get("results") or [] if r.get("result") == "pass"}
+    for sid, entry in sorted(known.items()):
+        if sid in block.get("known_failing", []):
+            warnings.append(f"Known failing (does not fail the gate): {sid}, {entry.get('reason')} (decision "
+                            f"{entry.get('decision')}). A person approves the publication while it fails.")
+        elif sid in passed_ids:
+            warnings.append(f"Known-failing scenario {sid} passes now: remove the mark with `agentfactory debt "
+                            f"unmark-scenario --agent {job['agent']} --scenario {sid}`.")
     for q in block.get("uncalibrated_questions") or []:
         warnings.append(f"Judge question {q.get('q')} of {q.get('scenario')} is uncalibrated "
                         f"({q.get('labels')} labels, {q.get('agreement')} agreement with the owner).")
@@ -622,6 +632,15 @@ def judge_exam(store: Any, job: dict[str, Any], agent: dict[str, Any], gate_mode
             warnings.append(f"Manual scenario {item.get('scenario')} was not run ({item.get('reason') or 'no reason given'}):"
                             " that behavior is untested, so the risk is red and a person approves the publication.")
     return required, block, list(found["problems"]), warnings
+
+
+def paused_warnings(store: Any, job: dict[str, Any]) -> list[str]:
+    """One warning for every paused scenario of the agent: that behavior is not watched (SPEC 8.6)."""
+    if not job.get("agent"):
+        return []
+    return [f"Scenario {p['id']} is paused under decision {p['decision']}: that behavior is not watched until it is "
+            f"resumed (`agentfactory scenarios resume --agent {job['agent']} --scenario {p['id']}`)."
+            for p in _scenarios.paused_scenarios(store.client.dir, job["agent"])]
 
 
 # ---------------------------------------------------------------------------
@@ -708,7 +727,8 @@ def can_auto_publish(passed: bool, risk: str, project: dict[str, Any], human_app
                         "without a person, because which version of a sub workflow runs when its parent is executed "
                         "manually is not confirmed yet (SPEC 17).")
     ok = (bool(passed) and risk in risks and human_approval == "policy"
-          and not exam_block.get("untested_behavior") and not exam_block.get("imported_evidence") and not subs)
+          and not exam_block.get("untested_behavior") and not exam_block.get("imported_evidence") and not subs
+          and not exam_block.get("known_failing"))
     return ok, warnings
 
 
@@ -790,6 +810,7 @@ def _judge(store: Any, job: dict[str, Any], gate_mode: str, agent: dict[str, Any
         v.mode, v.exam, reasons, warnings = judge_exam(store, job, agent, gate_mode, v.risk, drafts)
         v.reasons += reasons
         v.warnings += warnings
+        v.warnings += paused_warnings(store, job)
         if v.untested_behavior:
             v.exam["untested_behavior"] = True
             v.warnings.append("Gate rule failing-scenario-first passed as baseline-not-runnable: the agent had no "

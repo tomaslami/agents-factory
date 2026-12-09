@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import unittest
 
 import support
@@ -173,6 +174,21 @@ class CheckAgentTests(support.WorkspaceTestCase):
         result = self.check()
         self.assertTrue(result["valid"], result["errors"])
 
+    def test_known_base_debt_is_not_an_error(self):
+        """An adopted agent whose base scenarios are already recorded as debt must not fail every later job."""
+        self.assertFalse(self.check()["valid"])
+        self.tw.write_scenario(self.client, "sales", "../debt.json", json.dumps(
+            {"schema_version": 1, "findings": [{"rule": "base-scenarios-present", "workflow": None, "node": None,
+                                                "since": "2026-12-01", "job": "20261201-001-adopt"}]}))
+        result = self.check()
+        self.assertTrue(result["valid"], result["errors"])
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(result["base_missing"], self.base)
+        self.assertEqual(len(result["known"]), 2)
+        self.assertTrue(all("known debt" in k["message"] for k in result["known"]))
+        code, out, _ = support.run_main(["scenarios", "check", "--agent", "sales"], self.client.dir)
+        self.assertEqual(code, 0, out)
+
     def test_rule_links_are_errors(self):
         self.activate_base()
         self.tw.write_scenario(self.client, "sales", "SC-003-rule.md",
@@ -225,6 +241,98 @@ class CheckAgentTests(support.WorkspaceTestCase):
         self.assertEqual(len(out["unresolved"]), 1)
         code, out, _ = support.run_main(["scenarios", "list", "--agent", "sales"], self.client.dir)
         self.assertEqual(code, 0)
+
+
+class PauseTests(support.WorkspaceTestCase):
+    """Pausing a scenario is the owner's accepted decision about what is no longer watched (SPEC 5.8)."""
+
+    def setUp(self):
+        super().setUp()
+        self.tw = self.make_workspace()
+        self.client = self.tw.add_client()
+        self.tw.add_agent(self.client, "sales")
+        self.tw.write_scenario(self.client, "sales", "SC-003-extra.md", scenario(sid="SC-003", status="active"))
+        self.path = self.client.agent_dir("sales") / "tests" / "SC-003-extra.md"
+
+    def cli(self, *args):
+        return support.run_main(["scenarios", *args, "--agent", "sales"], self.client.dir)
+
+    def status(self):
+        return scenarios.parse_file(self.path)
+
+    def test_pause_needs_an_accepted_decision(self):
+        code, out, _ = self.cli("pause", "--scenario", "SC-003", "--decision", "0001")
+        self.assertEqual(code, 2)
+        self.assertIn("0001", out["reason"])
+        self.tw.add_decision(self.client, 1, status="proposed")
+        code, out, _ = self.cli("pause", "--scenario", "SC-003", "--decision", "0001")
+        self.assertEqual(code, 2)
+        self.assertIn("accepted", out["reason"])
+        self.assertEqual(self.status()["status"], "active")
+
+    def test_pause_and_resume(self):
+        self.tw.add_decision(self.client, 1)
+        code, out, _ = self.cli("pause", "--scenario", "SC-003", "--decision", "1")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["file"], "agents/sales/tests/SC-003-extra.md")
+        sc = self.status()
+        self.assertEqual((sc["status"], sc["waived_by"], sc["errors"]), ("paused", "0001", []))
+        code, out, _ = self.cli("list")
+        self.assertEqual([s["status"] for s in out["scenarios"] if s["id"] == "SC-003"], ["paused"])
+        code, out, _ = self.cli("pause", "--scenario", "SC-003", "--decision", "0001")
+        self.assertEqual(code, 2)  # already paused
+        code, out, _ = self.cli("resume", "--scenario", "SC-003")
+        self.assertEqual(code, 0, out)
+        sc = self.status()
+        self.assertEqual((sc["status"], sc["waived_by"], sc["errors"]), ("active", None, []))
+        code, out, _ = self.cli("resume", "--scenario", "SC-003")
+        self.assertEqual(code, 2)  # not paused
+
+    def test_refusals(self):
+        self.tw.add_decision(self.client, 1)
+        code, out, _ = self.cli("pause", "--scenario", "SC-404", "--decision", "0001")
+        self.assertEqual(code, 2)
+        self.assertIn("SC-404", out["reason"])
+        self.path.write_text(self.path.read_text(encoding="utf-8").replace("status: active", "status: retired"),
+                             encoding="utf-8")
+        code, out, _ = self.cli("pause", "--scenario", "SC-003", "--decision", "0001")
+        self.assertEqual(code, 2)
+        self.assertIn("retired", out["reason"])
+        self.path.write_text(self.path.read_text(encoding="utf-8").replace("status: retired", "status: active"),
+                             encoding="utf-8")
+        # An exam that has begun and not ended: planning again would change what it is judging.
+        state = self.client.jobs_dir / "20261209-001-other" / "raw" / "exam-state.json"
+        state.parent.mkdir(parents=True)
+        state.write_text(json.dumps({"begun_at": "2026-12-09T10:00:00Z", "ended_at": None, "void": False}),
+                         encoding="utf-8")
+        code, out, _ = self.cli("pause", "--scenario", "SC-003", "--decision", "0001")
+        self.assertEqual(code, 2)
+        self.assertIn("20261209-001-other", out["reason"])
+        self.assertEqual(self.status()["status"], "active")
+        state.write_text(json.dumps({"begun_at": "2026-12-09T10:00:00Z", "ended_at": "2026-12-09T10:30:00Z"}),
+                         encoding="utf-8")
+        code, out, _ = self.cli("pause", "--scenario", "SC-003", "--decision", "0001")
+        self.assertEqual(code, 0, out)
+
+    def test_paused_without_a_decision_is_an_error(self):
+        sc = scenarios.parse_text(scenario(status="paused"), "SC-001-x.md")
+        self.assertTrue(any("waived_by" in e["message"] for e in sc["errors"]))
+        sc = scenarios.parse_text(scenario(status="paused", extra='waived_by: "0001"\n'), "SC-001-x.md")
+        self.assertEqual(sc["errors"], [])
+
+    def test_a_paused_base_scenario_counts_as_waived(self):
+        base = ["handoff-on-request"]
+        for name in ("SC-001-handoff-on-request.md", "SC-002-admits-unknown.md"):
+            path = self.client.agent_dir("sales") / "tests" / name
+            path.write_text(path.read_text(encoding="utf-8").replace("status: draft", "status: active"), encoding="utf-8")
+        self.tw.add_decision(self.client, 1)
+        code, out, _ = self.cli("pause", "--scenario", "SC-001", "--decision", "0001")
+        self.assertEqual(code, 0, out)
+        from agentfactory.agents import load_agent
+
+        result = scenarios.check_agent(self.client.dir, "sales", load_agent(self.client.dir, "sales"), base)
+        self.assertTrue(result["valid"], result["errors"])
+        self.assertEqual(result["base_missing"], [])
 
 
 if __name__ == "__main__":

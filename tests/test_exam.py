@@ -392,6 +392,14 @@ class LoopTests(sx.ExamTestCase):
         self.assertTrue(later)
 
 
+class PausedScenarioTests(sx.ExamTestCase):
+    def test_a_paused_scenario_is_not_planned(self):
+        self.scenario("SC-001", "demo")
+        self.scenario("SC-002", "stopped", status="paused", extra='waived_by: "0001"')
+        out = self.plan()
+        self.assertEqual([s["id"] for s in out["scenarios"]], ["SC-001"])
+
+
 class NoTestDoorTests(sx.ExamTestCase):
     door = None
 
@@ -432,7 +440,20 @@ class NoTestDoorTests(sx.ExamTestCase):
         # A light exam would skip SC-002; skipped behavior is red, and red needs a full exam (the gate's own rule).
         self.assertEqual((out["mode"], out["required_mode"]), ("full", "full"))
         self.assertEqual([s["id"] for s in out["scenarios"]], ["SC-001", "SC-002", "SC-003"])
-        self.assertIn("no test door", out["notes"][-1])
+        self.assertIn("no test door", out["notes"][0])
+        # The plan no longer says green next to a note that says red: the estimate before the exam is kept apart.
+        self.assertEqual((out["risk"], out["risk_estimate"]), ("red", "green"))
+        self.assertIn("red", out["notes"][-1])
+
+    def test_a_plan_with_nothing_skipped_keeps_the_estimate(self):
+        self.fixture("pin-basic.json", {"Webhook": [{"json": {}}]})
+        self.scenario("SC-001", "plumb", level="plumbing", tags="[smoke]", then=["node_ran: Normalizar"])
+        sx.set_agent(self.client, "sales", status="live")
+        job = jobs.create(self.store, "enhancement", "Change on a live agent with no door", agent="sales",
+                          weight="standard")
+        out = exam.plan(self.store, job["id"], risk="green", now=self.clock.tick())
+        self.assertEqual(out["risk"], "green")
+        self.assertNotIn("risk_estimate", out)
 
     def test_light_plan_with_only_plumbing_stays_light(self):
         self.fixture("pin-basic.json", {"Webhook": [{"json": {}}]})

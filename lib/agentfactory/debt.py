@@ -9,11 +9,16 @@ or audited. Only the CLI writes the file.
 * :func:`from_findings` turns the failing errors of a structure check into debt
   entries (``adopt`` delivery, ``debt sync``), keeping ``since`` and ``job`` of
   entries that already existed.
-* :func:`shrink` removes entries whose rule now passes (every other delivery).
-  It never adds.
+* :func:`shrink` removes entries whose rule now passes (every other delivery), and
+  the known-failing scenarios that passed in the job's exam. It never adds.
+* Known-failing scenarios (``scenarios`` in the file, SPEC 8.5): scenarios the owner
+  accepted as failing, under an accepted decision. :func:`mark_scenario` and
+  :func:`unmark_scenario` are the only writers; the exam still runs them and the
+  gate does not fail on their failure.
 
-Command: ``debt sync --job ID`` (only for a flow whose gate mode is ``audit``,
-after its gate ran): sets ``debt.json`` to the failing errors of ``gate.json``.
+Commands: ``debt sync --job ID`` (only for a flow whose gate mode is ``audit``,
+after its gate ran): sets ``debt.json`` to the failing errors of ``gate.json``;
+``debt mark-scenario`` and ``debt unmark-scenario``.
 """
 
 from __future__ import annotations
@@ -48,6 +53,13 @@ def load(client_dir: Path, agent_slug: str) -> dict[str, Any]:
     return load_debt(client_dir, agent_slug)
 
 
+def scenario_entries(debt: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The known-failing scenarios of a debt document: ``{"scenario", "reason", "decision", "since"}``."""
+    items = (debt or {}).get("scenarios")
+    return [e for e in items if isinstance(e, dict) and isinstance(e.get("scenario"), str)] \
+        if isinstance(items, list) else []
+
+
 def mark_known(findings: list[dict[str, Any]], debt: dict[str, Any] | None) -> list[dict[str, Any]]:
     """A copy of ``findings`` where failing errors matching a debt entry carry ``known: true``."""
     keys = {_key(entry) for entry in _entries(debt)}
@@ -75,6 +87,7 @@ def from_findings(findings: list[dict[str, Any]], job_id: str, day: Any = None,
     a new one gets ``day`` and ``job_id``.
     """
     previous = {_key(entry): entry for entry in _entries(existing)}
+    kept_scenarios = copy.deepcopy(scenario_entries(existing))
     stamp = _day(day)
     entries: list[dict[str, Any]] = []
     seen: set[tuple[Any, Any, Any]] = set()
@@ -88,7 +101,10 @@ def from_findings(findings: list[dict[str, Any]], job_id: str, day: Any = None,
         old = previous.get(key)
         entries.append({"rule": key[0], "workflow": key[1], "node": key[2],
                         "since": (old or {}).get("since") or stamp, "job": (old or {}).get("job") or job_id})
-    return {"schema_version": SCHEMA_VERSION, "findings": entries}
+    document: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "findings": entries}
+    if kept_scenarios:
+        document["scenarios"] = kept_scenarios
+    return document
 
 
 def write(client_dir: Path, agent_slug: str, debt: dict[str, Any]) -> Path:
@@ -98,28 +114,82 @@ def write(client_dir: Path, agent_slug: str, debt: dict[str, Any]) -> Path:
     folder = agent_dir(client_dir, agent_slug)
     if not folder.is_dir():
         raise AFError(f"No agent folder for {agent_slug}.")
-    data = {"schema_version": SCHEMA_VERSION, "findings": copy.deepcopy(_entries(debt))}
+    data: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "findings": copy.deepcopy(_entries(debt))}
+    if scenario_entries(debt):
+        data["scenarios"] = copy.deepcopy(scenario_entries(debt))
     path = folder / "debt.json"
     atomic_write_json(path, data)
     return path
 
 
-def shrink(client_dir: Path, agent_slug: str, findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def shrink(client_dir: Path, agent_slug: str, findings: list[dict[str, Any]],
+           results: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Remove the debt entries whose rule now passes; returns the removed entries. Never adds.
 
     An entry stays while some failing finding (of any severity) matches it. With
     no findings at all nothing is removed: an empty list means the check did not run.
+    ``results`` is the job's ``exam.results``: a known-failing scenario that passed
+    in that exam is removed too.
     """
-    if not findings:
-        return []
-    failing = {_key(f) for f in findings if isinstance(f, dict) and f.get("pass") is False}
     debt = load(client_dir, agent_slug)
-    kept, removed = [], []
-    for entry in _entries(debt):
-        (kept if _key(entry) in failing else removed).append(entry)
-    if removed:
-        write(client_dir, agent_slug, {"schema_version": SCHEMA_VERSION, "findings": kept})
-    return removed
+    passed = {r.get("scenario") for r in results or [] if isinstance(r, dict) and r.get("result") == "pass"}
+    kept_scenarios, removed_scenarios = [], []
+    for entry in scenario_entries(debt):
+        (removed_scenarios if entry["scenario"] in passed else kept_scenarios).append(entry)
+    kept, removed = _entries(debt), []
+    if findings:
+        failing = {_key(f) for f in findings if isinstance(f, dict) and f.get("pass") is False}
+        kept = [e for e in _entries(debt) if _key(e) in failing]
+        removed = [e for e in _entries(debt) if _key(e) not in failing]
+    if removed or removed_scenarios:
+        write(client_dir, agent_slug, {"schema_version": SCHEMA_VERSION, "findings": kept,
+                                       "scenarios": kept_scenarios})
+    return removed + removed_scenarios
+
+
+# ---------------------------------------------------------------------------
+# Known-failing scenarios (SPEC 8.5)
+
+
+def mark_scenario(client_dir: Path, agent_slug: str, scenario: str, decision: Any, reason: str,
+                  day: Any = None) -> dict[str, Any]:
+    """``debt mark-scenario``: the owner accepted that an ``active`` scenario fails for now."""
+    from .rules import list_decisions, norm_decision_id
+    from .scenarios import list_scenarios
+
+    reason = " ".join((reason or "").split())
+    if not reason:
+        raise Refused("--reason needs why the scenario fails and where the fix is queued.")
+    found = next((s for s in list_scenarios(agent_dir(client_dir, agent_slug)) if s.get("id") == scenario), None)
+    if found is None:
+        raise Refused(f"Agent {agent_slug} has no scenario {scenario}.")
+    if found.get("status") != "active":
+        raise Refused(f"{scenario} is {found.get('status')}: only an active scenario can be known failing.",
+                      fix="A draft never runs; a paused or retired one is not watched at all.")
+    did = norm_decision_id(decision)
+    decided = next((d for d in list_decisions(client_dir) if d.get("id") == did), None)
+    if decided is None or decided.get("status") != "accepted":
+        raise Refused(f"Decision {decision} does not exist or is not accepted.",
+                      fix="Accepting that a scenario fails for now is the owner's decision: file it first.")
+    debt = load(client_dir, agent_slug)
+    if any(e["scenario"] == scenario for e in scenario_entries(debt)):
+        raise Refused(f"{scenario} is already marked as known failing.",
+                      fix="Remove it first with `agentfactory debt unmark-scenario` if the reason changed.")
+    entry = {"scenario": scenario, "reason": reason, "decision": did, "since": _day(day)}
+    write(client_dir, agent_slug, {"schema_version": SCHEMA_VERSION, "findings": _entries(debt),
+                                   "scenarios": scenario_entries(debt) + [entry]})
+    return {"ok": True, "agent": agent_slug, **entry}
+
+
+def unmark_scenario(client_dir: Path, agent_slug: str, scenario: str) -> dict[str, Any]:
+    """``debt unmark-scenario``: the scenario is expected to pass again."""
+    debt = load(client_dir, agent_slug)
+    entries = scenario_entries(debt)
+    kept = [e for e in entries if e["scenario"] != scenario]
+    if len(kept) == len(entries):
+        raise Refused(f"{scenario} is not marked as known failing in {agent_slug}.")
+    write(client_dir, agent_slug, {"schema_version": SCHEMA_VERSION, "findings": _entries(debt), "scenarios": kept})
+    return {"ok": True, "agent": agent_slug, "scenario": scenario}
 
 
 # ---------------------------------------------------------------------------
@@ -166,6 +236,35 @@ def register(sub: Any, common: Any) -> None:
     p = leaf(g, "sync", "Set debt.json to the failing structure errors of an audit job's gate.", common)
     p.add_argument("--job", required=True)
     p.set_defaults(handler=_h_sync)
+    p = leaf(g, "mark-scenario", "Accept that an active scenario fails for now (needs an accepted decision).", common)
+    p.add_argument("--agent", required=True)
+    p.add_argument("--scenario", required=True)
+    p.add_argument("--decision", required=True)
+    p.add_argument("--reason", required=True, help="Why it fails and where the fix is queued.")
+    p.set_defaults(handler=_h_mark_scenario)
+    p = leaf(g, "unmark-scenario", "The scenario is expected to pass again.", common)
+    p.add_argument("--agent", required=True)
+    p.add_argument("--scenario", required=True)
+    p.set_defaults(handler=_h_unmark_scenario)
+
+
+def _h_mark_scenario(ctx: Any) -> tuple[Any, int, str]:
+    from .agents import load_agent
+
+    a = ctx.args
+    load_agent(ctx.client.dir, a.agent)
+    out = mark_scenario(ctx.client.dir, a.agent, a.scenario, a.decision, a.reason)
+    return out, 0, (f"{a.scenario} is known failing under decision {out['decision']}: the exam still runs it and "
+                    "a person approves every publication while it fails.")
+
+
+def _h_unmark_scenario(ctx: Any) -> tuple[Any, int, str]:
+    from .agents import load_agent
+
+    a = ctx.args
+    load_agent(ctx.client.dir, a.agent)
+    out = unmark_scenario(ctx.client.dir, a.agent, a.scenario)
+    return out, 0, f"{a.scenario} is no longer known failing."
 
 
 def _h_sync(ctx: Any) -> tuple[Any, int, str]:

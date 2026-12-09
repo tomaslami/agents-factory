@@ -1355,6 +1355,8 @@ _SAVED: dict[str, set[str]] = {}
 #: (command, action) -> what it touches: "client", "workspace" or "both".
 TRIGGERS: dict[tuple[str, str | None], str] = {
     ("gate", None): "client", ("debt", "sync"): "client", ("exam", "record-manual"): "client",
+    ("debt", "mark-scenario"): "client", ("debt", "unmark-scenario"): "client",
+    ("scenarios", "pause"): "client", ("scenarios", "resume"): "client",
     ("queue", "add"): "client", ("queue", "next"): "client", ("preflight", None): "client",
     ("context", "touch"): "client", ("rules", "index"): "client",
     ("workspace", "init"): "workspace", ("n8n", "bind"): "workspace", ("n8n", "probe"): "workspace",

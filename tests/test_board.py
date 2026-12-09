@@ -265,7 +265,9 @@ class TriggerTests(BoardCase):
         for action in board.JOB_ACTIONS:
             self.assertEqual(board._trigger(args("job", action), {}), "client")
         for command, action in (("gate", None), ("debt", "sync"), ("exam", "record-manual"), ("queue", "add"),
-                                ("preflight", None), ("context", "touch"), ("rules", "index")):
+                                ("preflight", None), ("context", "touch"), ("rules", "index"),
+                                ("debt", "mark-scenario"), ("debt", "unmark-scenario"),
+                                ("scenarios", "pause"), ("scenarios", "resume")):
             self.assertEqual(board._trigger(args(command, action), {}), "client", (command, action))
         self.assertEqual(board._trigger(args("queue", "next", peek=False), {}), "client")
         self.assertIsNone(board._trigger(args("queue", "next", peek=True), {}))

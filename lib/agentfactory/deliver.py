@@ -417,7 +417,9 @@ def _shrink_debt(ctx: dict[str, Any]) -> list[dict[str, Any]]:
 
     findings = ctx["gate"].get("structure")
     findings = [f for f in findings if isinstance(f, dict)] if isinstance(findings, list) else []
-    return debt.shrink(ctx["store"].client.dir, ctx["job"]["agent"], findings)
+    results = (ctx["gate"].get("exam") or {}).get("results")
+    return debt.shrink(ctx["store"].client.dir, ctx["job"]["agent"], findings,
+                       results if isinstance(results, list) else None)
 
 
 def check_published(store: Any, ctx: dict[str, Any], listed: list[dict[str, Any]]) -> None:

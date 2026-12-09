@@ -6,6 +6,7 @@ import datetime as _dt
 
 import support
 import support_lint as sl
+from support_exam import scenario_text
 from agentfactory import debt, lint
 from agentfactory.errors import Refused
 from agentfactory.util import atomic_write_json, read_json
@@ -146,3 +147,75 @@ class SyncTests(DebtCase):
         self.gate(job, [finding("caller-policy")], mode="full")
         with self.assertRaises(Refused):
             debt.sync_job(self.fx.store, job["id"])
+
+
+class ScenarioDebtTests(support.WorkspaceTestCase):
+    """Known-failing scenarios (SPEC 8.5): only the CLI writes them, only under an accepted decision."""
+
+    def setUp(self):
+        super().setUp()
+        self.tw = self.make_workspace()
+        self.client = self.tw.add_client()
+        self.tw.add_agent(self.client, "sales")
+        self.tw.write_scenario(self.client, "sales", "SC-003-extra.md", scenario_text("SC-003"))
+        self.tw.write_scenario(self.client, "sales", "SC-004-draft.md", scenario_text("SC-004", status="draft"))
+        self.folder = self.client.agent_dir("sales")
+
+    def cli(self, *args):
+        return support.run_main(["debt", *args], self.client.dir)
+
+    def scenarios(self):
+        return read_json(self.folder / "debt.json").get("scenarios")
+
+    def test_mark_and_unmark(self):
+        self.tw.add_decision(self.client, 2)
+        code, out, _ = self.cli("mark-scenario", "--agent", "sales", "--scenario", "SC-003", "--decision", "2",
+                                "--reason", "Does not resist injection yet; fix queued")
+        self.assertEqual(code, 0, out)
+        entries = self.scenarios()
+        self.assertEqual([(e["scenario"], e["decision"]) for e in entries], [("SC-003", "0002")])
+        self.assertEqual(entries[0]["reason"], "Does not resist injection yet; fix queued")
+        self.assertRegex(entries[0]["since"], r"^\d{4}-\d{2}-\d{2}$")
+        code, out, _ = self.cli("mark-scenario", "--agent", "sales", "--scenario", "SC-003", "--decision", "0002",
+                                "--reason", "again")
+        self.assertEqual(code, 2)  # already marked
+        code, out, _ = self.cli("unmark-scenario", "--agent", "sales", "--scenario", "SC-003")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("scenarios", read_json(self.folder / "debt.json"))
+        code, out, _ = self.cli("unmark-scenario", "--agent", "sales", "--scenario", "SC-003")
+        self.assertEqual(code, 2)
+
+    def test_refusals(self):
+        args = ["mark-scenario", "--agent", "sales", "--decision", "0002", "--reason", "Fix queued"]
+        code, out, _ = self.cli(*args, "--scenario", "SC-003")
+        self.assertEqual(code, 2)  # no such decision
+        self.tw.add_decision(self.client, 2, status="proposed")
+        self.assertEqual(self.cli(*args, "--scenario", "SC-003")[0], 2)  # not accepted
+        self.tw.add_decision(self.client, 2)
+        self.assertEqual(self.cli(*args, "--scenario", "SC-404")[0], 2)  # no such scenario
+        self.assertEqual(self.cli(*args, "--scenario", "SC-004")[0], 2)  # a draft never runs
+        self.assertEqual(self.cli("mark-scenario", "--agent", "sales", "--scenario", "SC-003", "--decision", "0002",
+                                  "--reason", "   ")[0], 2)
+        self.assertNotIn("scenarios", read_json(self.folder / "debt.json"))
+
+    def test_other_writers_keep_the_marks(self):
+        self.tw.add_decision(self.client, 2)
+        debt.mark_scenario(self.client.dir, "sales", "SC-003", "0002", "Fix queued", day="2026-12-09")
+        existing = debt.load(self.client.dir, "sales")
+        document = debt.from_findings([finding("caller-policy")], "20261209-001-x", day="2026-12-09", existing=existing)
+        self.assertEqual([e["scenario"] for e in document["scenarios"]], ["SC-003"])
+        debt.write(self.client.dir, "sales", document)
+        self.assertEqual([e["scenario"] for e in self.scenarios()], ["SC-003"])
+        # Removing a structure entry that now passes does not drop the mark.
+        debt.shrink(self.client.dir, "sales", [finding("caller-policy", ok=True)])
+        self.assertEqual([e["scenario"] for e in self.scenarios()], ["SC-003"])
+        self.assertEqual(read_json(self.folder / "debt.json")["findings"], [])
+
+    def test_shrink_removes_a_mark_whose_scenario_passed(self):
+        self.tw.add_decision(self.client, 2)
+        debt.mark_scenario(self.client.dir, "sales", "SC-003", "0002", "Fix queued", day="2026-12-09")
+        removed = debt.shrink(self.client.dir, "sales", [], results=[{"scenario": "SC-003", "result": "fail"}])
+        self.assertEqual(removed, [])
+        removed = debt.shrink(self.client.dir, "sales", [], results=[{"scenario": "SC-003", "result": "pass"}])
+        self.assertEqual([e["scenario"] for e in removed], ["SC-003"])
+        self.assertNotIn("scenarios", read_json(self.folder / "debt.json"))

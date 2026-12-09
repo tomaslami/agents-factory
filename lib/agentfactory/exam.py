@@ -21,7 +21,7 @@ Files in the job folder (beyond the spec's ``exam-plan.json``, ``judgments.jsonl
 
 ``exam-plan.json``::
 
-    {"v": 1, "job", "agent", "exam": n, "attempt", "mode", "required_mode", "gate_mode", "risk",
+    {"v": 1, "job", "agent", "exam": n, "attempt", "mode", "required_mode", "gate_mode", "risk", "risk_estimate"?,
      "agent_status", "test_door": bool, "planned_at",
      "budget": {"max_tokens", "max_executions"}, "runs_per_scenario",
      "scenarios": [{"id", "file", "level", "runs", "tags", "selected_by": [...], "steps", "judge",
@@ -501,6 +501,13 @@ def plan(store: Any, job: Any, mode: str | None = None, risk: str | None = None,
                         "tags": sc.get("tags", []), "selected_by": reasons, "steps": len(sc.get("when") or []),
                         "judge": len(sc.get("judge") or []),
                         "skipped": "no-test-door" if level == "behavior" and not has_door else None})
+    risk_estimate = risk_used
+    unrunnable = [e["id"] for e in entries if e["skipped"]]
+    if unrunnable and risk_used != "red":
+        # The risk of a plan is an estimate made before the exam; behavior that cannot run makes the job red (SPEC 8.3).
+        risk_used = "red"
+        notes.append(f"Behavior scenarios cannot run without a test door ({', '.join(unrunnable)}), so the risk is "
+                     f"red whatever the estimate before the exam was ({risk_estimate or 'unknown'}).")
     archived = _archive(job_dir)
     numbers = [int(p.name) for p in (job_dir / "raw" / "exams").glob("*") if p.is_dir() and p.name.isdigit()]
     document = {
@@ -512,6 +519,8 @@ def plan(store: Any, job: Any, mode: str | None = None, risk: str | None = None,
         "runs_per_scenario": runs_default, "scenarios": entries,
         "frozen": _frozen_files(store.client.dir, slug), "notes": notes,
     }
+    if risk_estimate != risk_used:
+        document["risk_estimate"] = risk_estimate
     atomic_write_json(job_dir / PLAN_FILE, document)
     _save_state(job_dir, _new_state(document["exam"]))
     return {**document, "archived": archived}
@@ -1199,7 +1208,8 @@ def scenario_results(plan_doc: dict[str, Any], state: dict[str, Any], job_dir: P
 
 
 def _empty_block() -> dict[str, Any]:
-    return {"mode": None, "scenarios": 0, "passed": 0, "failed": [], "skipped": [], "manual": [], "executions": 0,
+    return {"mode": None, "scenarios": 0, "passed": 0, "failed": [], "known_failing": [], "skipped": [],
+            "manual": [], "executions": 0,
             "tokens": {"input": 0, "output": 0, "cache_read": None}, "budget_exhausted": False,
             "imported_evidence": 0, "untested_behavior": False, "uncalibrated_questions": [], "results": []}
 
@@ -1234,11 +1244,13 @@ def result_entries(plan_doc: dict[str, Any], results: list[dict[str, Any]]) -> l
 
 
 def result(store: Any, job: Any, draft_versions: dict[str, str] | None = None,
-           required: str | None = None) -> dict[str, Any]:
+           required: str | None = None, known_failing: set[str] | None = None) -> dict[str, Any]:
     """The exam as the gate judges it (SPEC 8.6 step 9).
 
     ``draft_versions``: ``{key: versionId}`` of the draft exports; ``required``: the
-    mode the gate requires. Returns ``exists``, ``ended``, ``void``, ``valid``,
+    mode the gate requires; ``known_failing``: scenario ids the owner accepted as
+    failing (``debt.json``, SPEC 8.5): their failure is listed in ``known_failing``
+    of the block and is not a problem. Returns ``exists``, ``ended``, ``void``, ``valid``,
     ``problems``, ``frozen_changed``, ``versions`` (recorded at begin) and
     ``block`` (the ``exam`` object of ``gate.json``).
     """
@@ -1284,7 +1296,9 @@ def result(store: Any, job: Any, draft_versions: dict[str, str] | None = None,
                            for r in no_result)
         problems.append(f"No result yet for: {listed}. Finish the loop (`exam next` / `exam record`), then "
                         "`exam transcripts` and `exam judge`.")
-    failed = [r["scenario"] for r in results if r["result"] == "fail"]
+    known_ids = set(known_failing or ())
+    failed = [r["scenario"] for r in results if r["result"] == "fail" and r["scenario"] not in known_ids]
+    accepted_failing = [r["scenario"] for r in results if r["result"] == "fail" and r["scenario"] in known_ids]
     if failed:
         problems.append("Scenarios failed: " + ", ".join(failed) + ". Read their evidence and send the job back to build.")
     not_recorded = [r["scenario"] for r in results if r["result"] == "not-recorded"]
@@ -1308,7 +1322,8 @@ def result(store: Any, job: Any, draft_versions: dict[str, str] | None = None,
     not_run = [r for r in results if r["result"] == "not-run"]
     block = {
         "mode": plan_doc.get("mode"), "scenarios": len(results),
-        "passed": sum(1 for r in results if r["result"] == "pass"), "failed": failed, "skipped": skipped,
+        "passed": sum(1 for r in results if r["result"] == "pass"), "failed": failed,
+        "known_failing": accepted_failing, "skipped": skipped,
         "manual": [{"scenario": r["scenario"], "result": r["result"], "by": r.get("by"),
                     **({"reason": r["reason"]} if r.get("reason") else {})}
                    for r in results if r["level"] == "manual"],
