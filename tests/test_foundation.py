@@ -13,7 +13,27 @@ from pathlib import Path
 import support  # noqa: F401  (sets sys.path)
 from agentfactory import frontmatter, globs, lock, markdown, queue, scan, weight
 from agentfactory.errors import Refused
-from agentfactory.util import iso, parse_iso
+from agentfactory.util import CONNECTORS, iso, parse_iso, slugify
+
+
+class SlugTests(unittest.TestCase):
+    def test_a_cut_slug_does_not_end_on_a_connecting_word(self):
+        self.assertEqual(slugify("Revisar las pruebas de regresion del agente de ventas"),
+                         "revisar-las-pruebas-de-regresion")
+        self.assertEqual(slugify("Ajustar la respuesta del asistente cuando el cliente pregunta por el precio"),
+                         "ajustar-la-respuesta-del-asistente")
+        self.assertEqual(slugify("Change the welcome message of the assistant when the owner is away"),
+                         "change-the-welcome-message")
+        for text in ("Revisar las pruebas de regresion del agente de ventas",
+                     "Ajustar la respuesta del asistente cuando el cliente pregunta por el precio"):
+            self.assertNotIn(slugify(text).rsplit("-", 1)[-1], CONNECTORS)
+
+    def test_a_short_slug_and_odd_input_are_left_alone(self):
+        self.assertEqual(slugify("Cambiar el saludo de"), "cambiar-el-saludo-de")  # not cut: it is the owner's title
+        self.assertEqual(slugify("de la"), "de-la")
+        self.assertEqual(slugify("¡¡!!", fallback="job"), "job")
+        self.assertEqual(slugify("Ñandú y más"), "nandu-y-mas")
+        self.assertLessEqual(len(slugify("x" * 100)), 40)
 
 
 class TimeTests(unittest.TestCase):
@@ -126,9 +146,9 @@ class ScanTests(unittest.TestCase):
         self.assertTrue({"private-key", "bearer-token", "jwt", "secret-under-key"} <= kinds)
 
     def test_personal_data(self):
-        findings = scan.scan_text("Write to someone@example.com or call +1 555 123 4567\n")
+        findings = scan.scan_text("Write to someone@mail-demo.com.ar or call +1 555 123 4567\n")
         self.assertEqual({f["pattern"] for f in findings}, {"email-address", "phone-number"})
-        self.assertEqual(scan.scan_text("someone@example.com", personal=False), [])
+        self.assertEqual(scan.scan_text("someone@mail-demo.com.ar", personal=False), [])
 
     def test_scan_value(self):
         self.assertEqual(scan.scan_value("apiKey", "short"), [])
@@ -139,8 +159,8 @@ class ScanTests(unittest.TestCase):
             client = Path(tmp) / "demo"
             (client / "context").mkdir(parents=True)
             (client / "jobs" / "j1" / "raw").mkdir(parents=True)
-            (client / "context" / "business.md").write_text("owner@example.com\n", encoding="utf-8")
-            (client / "context" / "voice.md").write_text("owner@example.com\n", encoding="utf-8")
+            (client / "context" / "business.md").write_text("owner@mail-demo.com.ar\n", encoding="utf-8")
+            (client / "context" / "voice.md").write_text("owner@mail-demo.com.ar\n", encoding="utf-8")
             (client / "jobs" / "j1" / "raw" / "dump.json").write_text("sk-" + "x" * 30, encoding="utf-8")
             result = scan.scan_client(client)
             self.assertTrue(result["clean"])

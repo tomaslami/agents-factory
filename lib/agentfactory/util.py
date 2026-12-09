@@ -209,8 +209,18 @@ def content_hash(value: Any) -> str:
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
 
+#: Connecting words (Spanish and English) a cut must not leave hanging at the end of a slug.
+CONNECTORS = frozenset({
+    "a", "al", "con", "de", "del", "el", "en", "la", "las", "lo", "los", "o", "para", "por", "sin", "su", "sus",
+    "u", "un", "una", "unas", "unos", "y", "and", "at", "for", "in", "of", "on", "or", "the", "to", "with"})
+
+
 def slugify(text: str, max_length: int = 40, fallback: str = "item") -> str:
-    """ASCII, lowercase, dash-separated slug. Never empty."""
+    """ASCII, lowercase, dash-separated slug. Never empty.
+
+    A slug that is cut at ``max_length`` is cut at a word boundary and does not end in a connecting word
+    ("de", "la", "the"…): ``revisar-las-pruebas-de-regresion``, not ``revisar-las-pruebas-de-regresion-del``.
+    """
     normalized = unicodedata.normalize("NFKD", text or "")
     ascii_text = normalized.encode("ascii", "ignore").decode("ascii").lower()
     slug = re.sub(r"[^a-z0-9]+", "-", ascii_text).strip("-")
@@ -218,7 +228,10 @@ def slugify(text: str, max_length: int = 40, fallback: str = "item") -> str:
         cut = slug[:max_length]
         if "-" in cut and slug[max_length] != "-":
             cut = cut.rsplit("-", 1)[0]
-        slug = cut.strip("-")
+        words = cut.strip("-").split("-")
+        while len(words) > 1 and words[-1] in CONNECTORS:
+            words.pop()
+        slug = "-".join(words)
     return slug or fallback
 
 
