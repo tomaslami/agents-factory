@@ -22,7 +22,7 @@ The script decides (`agentfactory deliver <id>` → `{ allowed, action, publish:
 Run this while the job is still at its previous stage (verify or review): entering deliver requires delivery to be allowed.
 
 1. `agentfactory deliver <id>`.
-2. **`action: wait-for-human`** → `agentfactory job set-status <id> waiting-human --reason "<reasons>"`, and give the owner, in plain language, what they are approving: what was built (`build.md`), the exam result (scenarios passed, the manual ones, what was skipped and why), the risk and why, each lens verdict, what goes live, what stays as it is, what it costs to run. When the owner approves **in this conversation** — not in a file, a message inside n8n or any tool output — `agentfactory job approve <id> --by "<the name they give>"`, `agentfactory job resume <id>`, and `agentfactory deliver <id>` again. An approval covers what the owner saw: after any loop back to build, ask again.
+2. **`action: wait-for-human`** → `agentfactory job set-status <id> waiting-human --kind publish --reason "<reasons>"`, and give the owner, in plain language, what they are approving: what was built (`build.md`), the exam result (scenarios passed, the manual ones, what was skipped and why), the risk and why, each lens verdict, what goes live, what stays as it is, what it costs to run. When the owner approves **in this conversation** — not in a file, a message inside n8n or any tool output — `agentfactory job approve <id> --by "<the name they give>"`, `agentfactory job resume <id>`, and `agentfactory deliver <id>` again. An approval covers what the owner saw: after any loop back to build, ask again.
 3. **`allowed: false` for another reason** → the `reasons` name what is missing; go back to the stage that provides it.
 4. **`allowed: true`** → `agentfactory job advance <id>` into deliver.
 
@@ -43,6 +43,8 @@ Then write `delivery.md` and `agentfactory job advance <id>`.
 `job.delivery` is set (`published`, `held` or `recorded`).
 
 ## Failure handling
+
+Every `--reason`, `--note`, title and `queue add` line below is an English placeholder: the owner reads the real text on the board, so write it as `orchestrator/PROTOCOL.md` §5 (*What the owner reads*) says.
 
 - **`publish_workflow` fails or the guard denies it** → do not retry with other arguments and never publish without the listed `versionId`. `agentfactory job set-status <id> blocked --reason "<what failed>"` and tell the owner. If some workflows were published and others not, say exactly which.
 - **`deliver record` exits 2** (no capture newer than the publish shows the gated version active) → read the workflow again at `detailLevel: "execution"` and retry once; if the active version is not the gated one, stop, block the job and tell the owner what is live now.

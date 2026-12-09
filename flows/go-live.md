@@ -77,6 +77,6 @@ In `learn` the orchestrator looks at production executions since publication (`s
 ## Specific exits
 
 - The gate fails (a scenario fails, a structure error is new, the draft changed): the job is set `blocked` with the exact reasons, and a fix job is queued (`agentfactory queue add "…" --type bugfix` or `enhancement`). A blocked job still holds the agent's draft, so cancel this job (`agentfactory job set-status <id> cancelled --reason "Fix job <id> replaces it"`) before the fix job enters build. The fix job reaches deliver on an agent that was never published, so its own delivery publishes the agent when the channel checklist is complete, or holds it again; only then does `go-live` start again.
-- The owner cannot complete a checklist item: the job waits in `needs-info`; nothing is published.
+- The owner cannot complete a checklist item: the job waits in `needs-info --kind owner-step`; nothing is published.
 - An edit in n8n during the job: `no-workflow-changes` fails; start again from a fresh start export.
 - The agent turns out to have been published already: `record` and nothing else; tell the owner.

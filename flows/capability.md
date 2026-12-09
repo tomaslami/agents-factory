@@ -87,7 +87,7 @@ Mode `by-risk`, no extra rules. A light exam is enough when the agent is `live` 
 
 ## Specific exits
 
-- The capability needs a credential that does not exist: `needs-info`; the owner creates it in n8n.
+- The capability needs a credential that does not exist: `needs-info --kind owner-step`; the owner creates it in n8n.
 - The capability is really a second agent: say so and `job split` or propose `new-agent`.
 - A new tool with effect `irreversible` and no approval path: the design must add human approval or the owner signs a waiver recorded as an ADR; the factory does not build it without one.
 - The agent has no test door: behavior scenarios are skipped and the risk is red; the owner decides whether this job also adds the door.

@@ -5,4 +5,4 @@ their own modules and expose ``register(subparsers, common)``; ``cli.py`` loads
 them lazily (SPEC section 9.2).
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

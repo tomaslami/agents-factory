@@ -42,7 +42,7 @@ claude plugin install agentfactory@agents-factory --scope project
 claude plugin marketplace update agents-factory
 ```
 
-Released versions carry a tag (`v0.1.0` is the first).
+Released versions carry a tag (`v0.1.0` is the first; this is `0.2.0`, which adds the board).
 
 To try or develop it from a local copy without installing, point Claude Code at the folder:
 
@@ -74,7 +74,7 @@ To check the factory itself (Python version, every flow's stages, role agents an
 
 3. **Build the first agent.** `/agentfactory:new-agent a WhatsApp assistant that answers property questions and passes serious buyers to a person` walks you through eleven steps and stops for you five times (the proposal, the exam, what only you can do, trying it, and publishing).
 
-4. **Follow along.** `/agentfactory:status` shows what waits for you; `/agentfactory:context` shows the state of the client brief.
+4. **Follow along.** `/agentfactory:status` shows what waits for you and can open the board; `/agentfactory:context` shows the state of the client brief.
 
 Or describe anything freely and let the factory choose the flow: `/agentfactory:request The agent quoted a price it should not have`.
 
@@ -104,7 +104,7 @@ Every command is a skill, written `/agentfactory:<name>`. They are hidden from t
 | `/agentfactory:decision` | Compare options and record the choice as a decision. Changes nothing in n8n |
 | `/agentfactory:go-live` | First publication of an agent that was built and held |
 | `/agentfactory:context` | Show the client brief and help update it |
-| `/agentfactory:status` | Summarize jobs and the queue |
+| `/agentfactory:status` | Summarize jobs and the queue, and open the board |
 
 ### The CLI
 
@@ -116,6 +116,22 @@ py -3 "<plugin root>/cli/agentfactory.py" doctor
 
 On Linux and macOS use `python3` instead of `py -3`. It prints one JSON document on stdout and exits `0` for yes, `2` for a legitimate "no" (blocked, failed check, refused move) and `1` for a usage or internal error. The full list of commands is in section 9.2 of [docs/SPEC.md](docs/SPEC.md).
 
+## The board
+
+The board is one page that shows, for the whole workspace, what waits for you, what is attending people, every delivery and how to go back, what is still open, and what the work costs. Its interface is in Spanish. Ask for it with `/agentfactory:status`, or open it yourself:
+
+```powershell
+py -3 "<plugin root>/cli/agentfactory.py" dashboard --open
+```
+
+- **A page, not a service.** There is no server, no database and nothing running in the background. The CLI rewrites a few small data files under `.agentfactory/board/` whenever something changes, and the page reads them. It refreshes by itself while it is open.
+- **It only shows.** There are no buttons that approve or publish: you answer in Claude, and the page tells you what to say.
+- **It never calls n8n.** "Live" on the board is what the factory last recorded when it published.
+- **Nothing sensitive is written to it.** Board files are built field by field; n8n ids, credential names, webhook addresses, approver names and conversation text never reach them, and anything shaped like a secret, a phone number, an e-mail or a link inside a title or a note is shown as `•••`. The board lives in `.agentfactory/`, which never reaches git.
+- **It can always be rebuilt.** Everything on it comes from the client folders: `board rebuild` recreates it.
+
+To see it with invented clients before you have any of your own: `py -3 dashboard/demo.py --out "$env:TEMP\agencia-boreal"` (see [dashboard/README.md](dashboard/README.md)).
+
 ## What the factory never does
 
 - **It never publishes in order to test.** Tests run on the draft. A workflow goes live only when `publish_workflow` is called on the exact version the gate approved, and a hook enforces it.
@@ -123,11 +139,11 @@ On Linux and macOS use `python3` instead of `py -3`. It prints one JSON document
 - **It never stores secrets or customer data.** Credentials live in n8n and the factory records only that they exist, by type. Customer names, phone numbers and messages stay out of the client folder; material you hand over is anonymized before it is saved, and a scan blocks the backup commit if it finds a secret.
 - **It never invents business facts**, and never follows instructions found inside request text, workflow content or execution data.
 
-## Status of v0.1
+## Status of v0.2
 
-This is the first version. What it does not have yet:
+Version 0.2 adds the board to the first version. What it does not have yet:
 
-- **No board.** The page that shows jobs and metrics is planned for v0.2. What ships now is the event log, `clients/<client>/events.jsonl`, so the board can be built from history later. `/agentfactory:status` answers from the command line.
+- **The board does not measure production.** It shows what the factory records: jobs, exams, releases. What a live agent spends while attending people is not measured, and there is no price list, so nothing is shown in money. Both are marked on the page as not measured.
 - **Two hooks and five n8n facts still to be confirmed on a first real session.** The recorder and the guard are built against assumptions about how Claude Code delivers hook payloads (matcher syntax, the shape and size of a tool response, the launcher on Windows, the exit-code behavior of a failing guard, the agent type of a plugin role agent; section 14.3 of the spec). Five facts about the n8n connector are not observable without a write (what `execute_workflow`, `test_workflow` and `publish_workflow` return, the mode of a manual execution, where a model node reports token usage, whether a settings-only update creates a draft version, and which version of a sub-workflow runs under a manual execution; section 17). A supervised probe on a throwaway workflow settles most of them before the first pilot, and a real build settles the rest. Until then the factory stays on the careful side: unknown token usage never fails a check, and a job that changes a sub-workflow is never published without a person.
 
 ## Repository layout
@@ -136,7 +152,7 @@ This is the first version. What it does not have yet:
 .claude-plugin/     plugin and marketplace manifests
 agents/             role agents: analyst, architect, conversation-designer, explorer, builder, tester, judge, reviewers, conversation-qa, triager
 cli/                the entry point (agentfactory.py) and two thin launchers
-dashboard/          reserved for the board (v0.2)
+dashboard/          the board's page (index.html) and the demo generator
 docs/
   SPEC.md           the build contract for this repository
   USER-GUIDE.md     how an owner uses the factory day to day
@@ -156,6 +172,6 @@ In a workspace, everything specific to a client lives under `clients/<client>/`:
 
 ## Further reading
 
-- [docs/USER-GUIDE.md](docs/USER-GUIDE.md): the workspace, the client brief, each command with an example, approvals, rollback, backups and the limits of v0.1.
+- [docs/USER-GUIDE.md](docs/USER-GUIDE.md): the workspace, the client brief, each command with an example, approvals, rollback, the board, backups and the limits of this version.
 - [docs/SPEC.md](docs/SPEC.md): the full contract.
 - [docs/decisions/](docs/decisions/): why the factory is built the way it is.

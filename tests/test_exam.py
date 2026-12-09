@@ -205,6 +205,8 @@ class LoopTests(sx.ExamTestCase):
         res = self.result()
         self.assertEqual(res["block"]["failed"], ["SC-001"])
         self.assertEqual(res["block"]["executions"], 2)
+        # Run 1 passed, run 2 failed: the scenario fails, and the record keeps how many runs passed.
+        self.assertEqual([(r["result"], r["runs"], r["passed"]) for r in res["block"]["results"]], [("fail", 2, 1)])
 
     def test_record_without_pending_and_reused_execution(self):
         self.scenario("SC-001", when=['user: "Hola"', 'user: "Sigo aca"'])
@@ -504,14 +506,19 @@ class ManualTests(sx.ExamTestCase):
         res = self.result()
         self.assertFalse(res["valid"])
         self.assertTrue(any("Manual scenarios not recorded" in p for p in res["problems"]))
+        self.assertEqual(res["block"]["results"], [{"scenario": "SC-001", "level": "manual", "runs": 1, "passed": 0,
+                                                    "result": "missing"}])
         with self.assertRaises(Refused):
             exam.record_manual(self.store, self.job["id"], "SC-404", "pass", "Owner Demo")
         exam.record_manual(self.store, self.job["id"], "SC-001", "pass", "Owner Demo", now=self.clock.tick())
         res = self.result()
         self.assertTrue(res["valid"], res["problems"])
         self.assertEqual(res["block"]["manual"], [{"scenario": "SC-001", "result": "pass", "by": "Owner Demo"}])
+        self.assertEqual([(r["result"], r["passed"]) for r in res["block"]["results"]], [("manual-pass", 1)])
         exam.record_manual(self.store, self.job["id"], "SC-001", "fail", "Owner Demo", now=self.clock.tick())
-        self.assertEqual(self.result()["block"]["failed"], ["SC-001"])
+        block = self.result()["block"]
+        self.assertEqual(block["failed"], ["SC-001"])
+        self.assertEqual([(r["result"], r["passed"]) for r in block["results"]], [("manual-fail", 0)])
 
     def test_only_manual_scenarios(self):
         self.scenario("SC-001")
@@ -642,7 +649,9 @@ class ResultTests(sx.ExamTestCase):
                                         "manual": [], "executions": 1,
                                         "tokens": {"input": 100, "output": 10, "cache_read": None},
                                         "budget_exhausted": False, "imported_evidence": 0,
-                                        "untested_behavior": False, "uncalibrated_questions": []})
+                                        "untested_behavior": False, "uncalibrated_questions": [],
+                                        "results": [{"scenario": "SC-001", "level": "behavior", "runs": 1,
+                                                     "passed": 1, "result": "pass"}]})
 
     def test_not_planned(self):
         res = self.result()
@@ -694,6 +703,9 @@ class ResultTests(sx.ExamTestCase):
         res = self.result()
         self.assertFalse(res["valid"])
         self.assertTrue(any("runs missing" in p for p in res["problems"]))
+        # Planned 2 runs, one recorded and passing, one missing: no result for the scenario.
+        self.assertEqual(res["block"]["results"], [{"scenario": "SC-001", "level": "behavior", "runs": 2,
+                                                    "passed": 1, "result": "missing"}])
         self.assertEqual(res["block"]["imported_evidence"], 1)
         self.assertTrue(self.evidence("SC-001")["imported"])
 

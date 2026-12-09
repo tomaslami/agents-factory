@@ -25,7 +25,7 @@ import re
 from pathlib import Path
 from typing import Any, Iterator
 
-from . import baseline, events
+from . import baseline, events, people, scan
 from .errors import AFError, Refused, UsageError
 from .lock import FileLock
 from .util import (atomic_write_json, atomic_write_text, is_nonempty_file, parse_iso, posix, read_json, read_text,
@@ -36,12 +36,29 @@ TERMINAL = ("done", "cancelled", "rejected", "split")
 WAITING = ("needs-info", "waiting-human", "blocked")
 STATUSES = ("active",) + WAITING + TERMINAL
 SETTABLE = ("active",) + WAITING + ("cancelled", "rejected")
+#: What a waiting job waits for (``status_kind``, SPEC 6.1); only these two statuses take one.
+STATUS_KINDS = ("publish", "settings", "proposal", "exam", "owner-step", "manual-test", "question", "dirty-draft")
+KIND_STATUSES = ("waiting-human", "needs-info")
 CONTENT_STAGES = ("understand", "decide", "specify", "explore", "build", "learn")
 RISKS = ("unknown", "green", "yellow", "red")
 DELIVERIES = ("published", "held", "recorded")
 JOB_ID = re.compile(r"^\d{8}-\d{3,}-[a-z0-9][a-z0-9-]*$")
 VERDICT = re.compile(r"^[\s>#*_`]*verdict\s*:\s*[*_`]*\s*(pass|changes)\b[\s*_`.]*$", re.IGNORECASE)
 JOB_LOCK_WAIT = 30.0
+#: The engine's own sentences in ``status_reason``. The board writer imports these to give the agent's words
+#: alone (SPEC 16), so the wording lives here only.
+EXHAUSTED_PATTERN = re.compile(r"^Attempts exhausted \(\d+\): ?")
+SPLIT_PREFIX = "Split into "
+
+
+def exhausted_reason(max_attempts: Any, reason: str) -> str:
+    """``status_reason`` of a job blocked because its attempts ran out (matched by ``EXHAUSTED_PATTERN``)."""
+    return f"Attempts exhausted ({max_attempts}): {reason}"
+
+
+def split_reason(children: list[str]) -> str:
+    """``status_reason`` of a job split into ``children``."""
+    return SPLIT_PREFIX + ", ".join(children)
 
 
 class JobStore:
@@ -93,10 +110,20 @@ class JobStore:
     def save(self, job: dict[str, Any], previous_history: int, previous_status: str | None) -> None:
         """Write ``job.json`` atomically and append new history entries to ``events.jsonl``."""
         job["updated_at"] = utc_now_iso()
+        if job.get("status") not in KIND_STATUSES:
+            # A kind says what a waiting job waits for: it is cleared whenever the job is active,
+            # blocked or finished, whatever path got it there.
+            job["status_kind"] = None
         atomic_write_json(self.job_dir(job["id"]) / "job.json", job)
         new_entries = list(job.get("history") or [])[previous_history:]
         events.append_job_events(self.client.events_path, self.client.slug, job, new_entries,
                                  previous_status, self.job_dir(job["id"]))
+        try:
+            from . import board
+
+            board.mark_job_saved(self.ws.root, self.client.slug)
+        except Exception:  # noqa: BLE001 - the board is best effort; a job save never depends on it
+            pass
 
     def lock(self, job_id: str) -> FileLock:
         path = self.ws.locks_dir / f"job-{self.client.slug}-{job_id}.lock"
@@ -382,7 +409,13 @@ def create(store: JobStore, work_type: str, title: str, agent: str | None = None
     max_attempts = setting(store.client.project, "execution", "max_attempts")
     now = utc_now()
     created = utc_now_iso()
-    job_id = _allocate_id(store.jobs_dir, slugify(title, fallback="job"), now)
+    # The id is a folder name, an event key and a board key: no personal data, secret or approver name in
+    # it (the title itself is stored as written; the board redacts it).
+    slug_text = scan.mask(title, " ")
+    approvers = people.pattern(people.collect(store.client.dir))
+    if approvers is not None:
+        slug_text = approvers.sub(" ", slug_text)
+    job_id = _allocate_id(store.jobs_dir, slugify(slug_text, fallback="job"), now)
     folder = store.job_dir(job_id)
     job = {
         "schema_version": SCHEMA_VERSION, "id": job_id, "client": store.client.slug, "agent": agent,
@@ -391,7 +424,7 @@ def create(store: JobStore, work_type: str, title: str, agent: str | None = None
         "customer_facing": bool(customer_facing or (agent_data or {}).get("customer_facing") is True),
         "areas": [], "dirty_draft": [], "gate": None, "reviews": {}, "approval": None,
         "settings_approval": None, "delivery": None, "parent": parent, "children": [], "status_reason": None,
-        "created_at": created, "updated_at": created,
+        "status_kind": None, "created_at": created, "updated_at": created,
         "history": [{"at": created, "event": "created", "from": None, "to": plan[0], "note": ""}],
     }
     try:
@@ -460,7 +493,7 @@ def back(store: JobStore, job_id: str, to: str, reason: str) -> tuple[dict[str, 
                           job_id=job_id)
         if job.get("attempt", 1) + 1 > job.get("max_attempts", 3):
             job["status"] = "blocked"
-            job["status_reason"] = f"Attempts exhausted ({job.get('max_attempts')}): {reason}"
+            job["status_reason"] = exhausted_reason(job.get("max_attempts"), reason)
             append_history(job, "blocked", job.get("stage"), job.get("stage"), job["status_reason"])
             blocked = True
         else:
@@ -475,22 +508,35 @@ def back(store: JobStore, job_id: str, to: str, reason: str) -> tuple[dict[str, 
     return job, blocked
 
 
-def set_status(store: JobStore, job_id: str, status: str, reason: str | None) -> dict[str, Any]:
-    """Rule 5: active <-> waiting; cancelled and rejected are terminal (done and split are not settable)."""
+def set_status(store: JobStore, job_id: str, status: str, reason: str | None,
+               kind: str | None = None) -> dict[str, Any]:
+    """Rule 5: active <-> waiting; cancelled and rejected are terminal (done and split are not settable).
+
+    ``kind`` records ``status_kind`` (SPEC 6.1): what a ``waiting-human`` or
+    ``needs-info`` job waits for. It is refused with any other status, and null
+    when not given. A job already in ``status`` may change only its kind.
+    """
     if status not in SETTABLE:
         raise UsageError(f"Status {status!r} cannot be set.", fix="Use one of: " + ", ".join(SETTABLE) + ".")
+    if kind is not None:
+        if status not in KIND_STATUSES:
+            raise UsageError(f"--kind is accepted only with {' and '.join(KIND_STATUSES)}, not with {status}.",
+                             fix="Leave --kind out for this status.")
+        if kind not in STATUS_KINDS:
+            raise UsageError(f"Unknown kind {kind!r}.", fix="Use one of: " + ", ".join(STATUS_KINDS) + ".")
     reason = (reason or "").strip()
     if status != "active" and not reason:
         raise UsageError("A reason is required.", fix='Pass --reason "...".')
     with store.mutate(job_id) as job:
         _require_open(job)
-        if job.get("status") == status:
-            raise Refused(f"Job {job_id} is already {status}.", job_id=job_id)
+        if job.get("status") == status and job.get("status_kind") == kind:
+            raise Refused(f"Job {job_id} is already {status}" + (f" ({kind})." if kind else "."), job_id=job_id)
         if status == "active":
             _check_draft_free_on_resume(store, job)
         frm = job.get("status")
         job["status"] = status
         job["status_reason"] = None if status == "active" else reason
+        job["status_kind"] = kind if status in KIND_STATUSES else None
         append_history(job, "status", frm, status, reason)
     return job
 
@@ -510,6 +556,7 @@ def resume(store: JobStore, job_id: str) -> dict[str, Any]:
         frm = job["status"]
         job["status"] = "active"
         job["status_reason"] = None
+        job["status_kind"] = None
         append_history(job, "resumed", frm, "active", "")
     return job
 
@@ -555,10 +602,10 @@ def approve(store: JobStore, job_id: str, by: str, scope: str = "delivery") -> d
         record = {"by": by, "at": utc_now_iso()}
         if scope == "delivery":
             job["approval"] = record
-            append_history(job, "approved", None, None, f"delivery approved by {by}")
+            append_history(job, "approved", None, None, people.approval_note("delivery", by))
         else:
             job["settings_approval"] = record
-            append_history(job, "settings-approved", None, None, f"settings change approved by {by}")
+            append_history(job, "settings-approved", None, None, people.approval_note("settings", by))
     return job
 
 
@@ -611,7 +658,7 @@ def split(store: JobStore, job_id: str, titles: list[str]) -> dict[str, Any]:
         frm = job.get("status")
         job["children"] = list(job.get("children") or []) + children
         job["status"] = "split"
-        job["status_reason"] = "Split into " + ", ".join(children)
+        job["status_reason"] = split_reason(children)
         append_history(job, "split", frm, "split", ", ".join(children))
     return job
 
@@ -755,6 +802,7 @@ def register(sub: Any, common: Any) -> None:
     p.add_argument("id")
     p.add_argument("status")
     p.add_argument("--reason")
+    p.add_argument("--kind", help="what a waiting-human or needs-info job waits for: " + ", ".join(STATUS_KINDS))
     p.set_defaults(handler=_h_set_status)
     p = leaf(g, "resume", "Return a waiting job to active.", common)
     p.add_argument("id")
@@ -817,8 +865,9 @@ def _h_back(ctx: Any) -> tuple[Any, int, str]:
 
 def _h_set_status(ctx: Any) -> tuple[Any, int, str]:
     store = _store(ctx)
-    job = set_status(store, store.resolve_id(ctx.args.id), ctx.args.status, ctx.args.reason)
-    return job, 0, f"{job['id']}: status {job['status']}."
+    job = set_status(store, store.resolve_id(ctx.args.id), ctx.args.status, ctx.args.reason, ctx.args.kind)
+    kind = f" ({job['status_kind']})" if job.get("status_kind") else ""
+    return job, 0, f"{job['id']}: status {job['status']}{kind}."
 
 
 def _h_resume(ctx: Any) -> tuple[Any, int, str]:

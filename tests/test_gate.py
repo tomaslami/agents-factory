@@ -26,7 +26,8 @@ from agentfactory.util import atomic_write_json, atomic_write_text, parse_iso, r
 GATE_KEYS = {"pass", "mode", "risk", "weight_required", "versions", "can_auto_publish", "reviews_required",
              "reasons", "warnings", "rules", "structure", "changes", "counts", "exam", "at"}
 EXAM_KEYS = {"mode", "scenarios", "passed", "failed", "skipped", "manual", "executions", "tokens",
-             "budget_exhausted", "imported_evidence", "untested_behavior", "uncalibrated_questions"}
+             "budget_exhausted", "imported_evidence", "untested_behavior", "uncalibrated_questions", "results"}
+RESULT_KEYS = {"scenario", "level", "runs", "passed", "result"}
 
 
 def joined(verdict: dict) -> str:
@@ -71,6 +72,11 @@ class EnhancementGateTest(GateTestMixin, sg.GateCase):
         self.assertEqual(set(verdict["exam"]), EXAM_KEYS)
         self.assertEqual(verdict["exam"]["mode"], "light")
         self.assertEqual(verdict["exam"]["passed"], 1)
+        results = verdict["exam"]["results"]
+        self.assertEqual(len(results), verdict["exam"]["scenarios"])
+        self.assertTrue(all(set(r) == RESULT_KEYS for r in results))
+        self.assertEqual([r["result"] for r in results], ["pass"])
+        self.assertEqual(results[0]["passed"], results[0]["runs"])
         draft = exportmod.load_export(self.fx.job_dir, "main", "draft")
         self.assertEqual(verdict["versions"], {"main": {"workflow_id": sg.WF, "version_id": "ver-002",
                                                         "sha256": draft["sha256"]}})
@@ -387,6 +393,8 @@ class NoTestDoorGateTest(GateTestMixin, sg.GateCase):
                                                "detail": "baseline-not-runnable"})
         self.assertTrue(verdict["exam"]["untested_behavior"])
         self.assertEqual(verdict["exam"]["skipped"], [{"scenario": "SC-002", "reason": "no-test-door"}])
+        skipped = [r for r in verdict["exam"]["results"] if r["scenario"] == "SC-002"]
+        self.assertEqual([(r["result"], r["passed"]) for r in skipped], [("skipped", 0)])
         self.assertEqual(verdict["risk"], "red")
         self.assertIn("untested-behavior", [c["kind"] for c in verdict["changes"]])
         self.assertEqual(verdict["weight_required"], "full")

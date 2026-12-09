@@ -7,6 +7,8 @@ import os
 import shutil
 import subprocess
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import support
 from agentfactory import checkpoint, cli, doctor, rules
@@ -114,6 +116,27 @@ class DoctorTests(support.WorkspaceTestCase):
         self.assertFalse(report["ok"])
         code, out, _ = support.run_main(["doctor"], tw.root)
         self.assertIn(code, (0, 2))
+
+    def test_board_page(self):
+        from agentfactory import board
+
+        page = support.REPO / "dashboard" / "index.html"
+        self.assertEqual(support.REPO / board.PAGE, page)  # the page `dashboard` copies
+        real_is_file = Path.is_file
+
+        def run_with_page(present):
+            fake = lambda path: present if path == page else real_is_file(path)  # noqa: E731
+            with mock.patch.object(Path, "is_file", fake):
+                report = doctor.run(support.REPO, None)  # the plugin's own templates
+            return report, next(c for c in report["checks"] if c["check"] == "board page")
+
+        report, check = run_with_page(True)
+        self.assertEqual((check["status"], check["detail"]), ("ok", ""))
+        self.assertTrue(report["ok"], report)
+        report, check = run_with_page(False)
+        self.assertEqual((check["status"], check["detail"]), ("missing", "dashboard/index.html"))
+        self.assertFalse(report["ok"])
+        self.assertIn("dashboard/index.html", report["missing"])
 
 
 class RulesCommandTests(support.WorkspaceTestCase):

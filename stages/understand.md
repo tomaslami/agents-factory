@@ -34,10 +34,12 @@ Besides it:
 
 ## Failure handling
 
+Every `--reason`, `--note`, title and `queue add` line below is an English placeholder: the owner reads the real text on the board, so write it as `orchestrator/PROTOCOL.md` §5 (*What the owner reads*) says.
+
 Before advancing, the orchestrator reads the artifact:
 
 - **Conflict** with a rule, an ADR, a constraint or the voice's "never" list → `agentfactory job set-status <id> waiting-human --reason "Conflicts with <id>"`; show the owner the conflict and the options (change the request, change the rule with `business-rule`, supersede the ADR with `decision`, cancel).
-- **Blocking open question** or `NEEDS-INFO` → `agentfactory job set-status <id> needs-info --reason "<question>"`; ask; record the answer in the context pack; `agentfactory job resume <id>`; dispatch the same role again.
+- **Blocking open question** or `NEEDS-INFO` → `agentfactory job set-status <id> needs-info --kind question --reason "<question>"`; ask; record the answer in the context pack; `agentfactory job resume <id>`; dispatch the same role again.
 - **Split proposal** the owner accepts → `agentfactory job split <id> --titles "<a>" "<b>"`.
 - **Different weight.** Run `agentfactory weight --type <type> --risk <risk> --nodes <n> --files <n>` with the estimate. If the weight differs from the job's and nothing past understand has run, re-plan (`orchestrator/PROTOCOL.md` §5).
 - **Incident classified `noise`** (including a cause outside the workflow) → `agentfactory job set-status <id> rejected --reason "Noise: <evidence>"`; tell the owner, and what a person must do when the cause is outside the workflow. **`duplicate`** of an open job → `agentfactory job set-status <id> cancelled --reason "Duplicate of <job id>"`.

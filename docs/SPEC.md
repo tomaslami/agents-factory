@@ -1,6 +1,6 @@
 # Agents Factory — Build Specification
 
-Status: v0.1 build contract. This file is the single source of truth for everyone building this repository. If something here is ambiguous, pick the simplest reading, note the choice in your final report, and do not invent a parallel convention.
+Status: build contract, v0.1 plus the board of v0.2 (§16). This file is the single source of truth for everyone building this repository. If something here is ambiguous, pick the simplest reading, note the choice in your final report, and do not invent a parallel convention.
 
 Agents Factory is Software Factory for a different product. Software Factory builds code in a git repository. Agents Factory builds AI agents and automations in n8n, through the official n8n MCP connector. The team, the stages, the state machine and the principle that scripts decide what is verifiable are the same. What changes is everything that used to depend on git.
 
@@ -83,7 +83,7 @@ Each work package owns its paths exclusively. Do not create or edit files outsid
 | `flows/*.md`, `skills/`, `README.md`, `docs/USER-GUIDE.md`, `docs/decisions/` | Flow playbooks, entry points, user docs, the factory's own ADRs | **flows** |
 | `knowledge/`, `templates/` | General knowledge base with sources; files copied into workspaces, clients, agents and jobs | **knowledge** |
 | `research/`, `diseno-agents-factory.md` | Raw research and the Spanish design document. Source material, read-only, not part of the product | (none) |
-| `dashboard/` | The board. Reserved for v0.2 (§16) | (none in v0.1) |
+| `dashboard/` | The board's page and its demo generator (§16). The writer of the board files is `lib/agentfactory/board.py`, in **core** | **board** (v0.2) |
 
 ## 5. Workspace and client layout
 
@@ -97,7 +97,8 @@ Created by `agentfactory workspace init` from `templates/workspace/`.
 ├── .gitignore            ignores .agentfactory/
 ├── .agentfactory/        machine-local working files, never in git
 │   ├── captures/<YYYYMMDD>/<HHMMSSmmm>-<tool>-<key>.json
-│   └── locks/            gate.lock, exam.lock
+│   ├── locks/            gate.lock, exam.lock
+│   └── board/            the board's page and its derived data files (§16)
 └── clients/<client>/     §5.2
 ```
 
@@ -397,7 +398,7 @@ Each archetype has scenarios that every agent of that archetype must implement, 
 
 ## 6. Jobs and the state machine
 
-Job id: `<YYYYMMDD>-<NNN>-<slug>` (NNN sequential per client per day). Folder: `clients/<client>/jobs/<job-id>/`.
+Job id: `<YYYYMMDD>-<NNN>-<slug>` (NNN sequential per client per day). The slug is made from the title after every match of a `scan` pattern (§10) and every URL is removed, so a phone number, an address or a key typed into a title never reaches a folder name, the event log or the board; `job` when nothing is left. The stored `title` stays as written. Folder: `clients/<client>/jobs/<job-id>/`.
 
 ### 6.1 `job.json`
 
@@ -427,6 +428,7 @@ Job id: `<YYYYMMDD>-<NNN>-<slug>` (NNN sequential per client per day). Folder: `
   "parent": null,
   "children": [],
   "status_reason": null,
+  "status_kind": null,
   "created_at": "2026-12-07T14:03:11.482Z",
   "updated_at": "2026-12-07T14:05:40.915Z",
   "history": [
@@ -444,6 +446,7 @@ Job id: `<YYYYMMDD>-<NNN>-<slug>` (NNN sequential per client per day). Folder: `
 - `reviews`: `{ "<lens>": "pass" | "changes" }` for the current attempt.
 - `approval` and `settings_approval`: `{ "by": "<name>", "at": "<iso>" }` once a person approved the delivery, or a settings change on a live agent (§9.4).
 - `delivery`: `published` | `held` | `recorded` once delivered.
+- `status_kind`: what a waiting job is waiting for, as data, so that the board (§16) does not have to guess it from free text. `publish` (the owner's yes to a publication) | `settings` (a settings change on a live agent, §9.4) | `proposal` (the proposal, before anything is built) | `exam` (the scenarios, before they are frozen) | `owner-step` (something only the owner can do outside the factory: a credential, a channel step) | `manual-test` (a `manual` scenario) | `question` (a fact about the business) | `dirty-draft` (changes found in the draft that the factory did not make). Set with `job set-status <id> waiting-human|needs-info --kind <kind>`; null when not given, and cleared whenever the job returns to `active` or reaches a terminal status. A `blocked` job takes no kind. A job written before v0.2 has no such key, which reads as null.
 
 At creation the CLI also writes `raw/baseline-files.json`: the hash of `project.json`, `risk-map.json`, every file under `rules/` and `decisions/`, and every file of the job's agent folder except `snapshots/`. Every "did this job change file X" question is answered against it. When `job set --agent` attaches an agent later, that agent's files are added as they are at that moment. The same file keeps, under `scenarios`, the status and the number of `Then` checks and `Judge` questions of every scenario file of the agent at that moment: a hash cannot say later whether a scenario was retired or lost checks (§8.3).
 
@@ -695,13 +698,14 @@ An agent that was built outside the factory will fail several structure rules on
   "exam": {
     "mode": "light", "scenarios": 12, "passed": 12, "failed": [], "skipped": [], "manual": [],
     "executions": 44, "tokens": { "input": 180000, "output": 9000, "cache_read": null },
-    "budget_exhausted": false, "imported_evidence": 0, "untested_behavior": false, "uncalibrated_questions": []
+    "budget_exhausted": false, "imported_evidence": 0, "untested_behavior": false, "uncalibrated_questions": [],
+    "results": [ { "scenario": "SC-012", "level": "behavior", "runs": 3, "passed": 3, "result": "pass" } ]
   },
   "at": "2026-12-07T14:20:00.356Z"
 }
 ```
 
-`mode` in `gate.json` is what was applied: `full`, `light`, `restore` or `audit`. In `restore` and `audit` there is no exam and `exam` is `{}`. `job.gate.versions` keeps the version ids alone. `can_auto_publish` = `pass`, and risk ∈ `publish.auto_publish_risks`, and the flow's `human_approval` is `policy`, and `untested_behavior` is false, and `imported_evidence` is 0, and no `sub` workflow changed (§17). `reasons` lists every failure in plain, fix-oriented language.
+`mode` in `gate.json` is what was applied: `full`, `light`, `restore` or `audit`. In `restore` and `audit` there is no exam and `exam` is `{}`. `exam.results` has one entry per planned scenario, in plan order: evidence lives under `raw/`, which is not kept, so this list is the lasting record of how each scenario did. `runs` and `passed` count the planned and the passing runs; `result` is `pass` | `fail` | `skipped` (no test door) | `manual-pass` | `manual-fail` | `missing` (planned, and no result). `job.gate.versions` keeps the version ids alone. `can_auto_publish` = `pass`, and risk ∈ `publish.auto_publish_risks`, and the flow's `human_approval` is `policy`, and `untested_behavior` is false, and `imported_evidence` is 0, and no `sub` workflow changed (§17). `reasons` lists every failure in plain, fix-oriented language.
 
 Gate rules (ids used in `flows/flows.json`):
 
@@ -779,7 +783,7 @@ Single entry point `cli/agentfactory.py`; logic in `lib/agentfactory/`.
 | `job show ID` · `job list [--all]` | Read |
 | `job advance ID [--note "…"]` | §6.2 |
 | `job back ID --to build --reason "…"` | §6.2 rule 4 |
-| `job set-status ID <status> --reason "…"` · `job resume ID` | §6.2 rule 5 |
+| `job set-status ID <status> --reason "…" [--kind K]` · `job resume ID` | §6.2 rule 5; `--kind` records `status_kind` (§6.1) and is accepted only with `waiting-human` and `needs-info` |
 | `job review ID --lens L` | Read `review-<L>.md`, whose first non-empty line is `Verdict: pass` or `Verdict: changes`, and record it |
 | `job approve ID --by NAME [--scope delivery\|settings]` | Record a person's approval (default scope `delivery`) |
 | `job set ID [--areas a,b] [--agent A]` | Record metadata that is not state |
@@ -792,6 +796,7 @@ Single entry point `cli/agentfactory.py`; logic in `lib/agentfactory/`.
 | `scan [--client C]` | §10 |
 | `checkpoint [--job ID]` | §5.1 |
 | `queue add "…" [--type T]` · `queue list` · `queue next` | Manage `queue.md` |
+| `dashboard [--open]` · `board rebuild [--client C]` | §16.7. Say where the board's page is, creating the board when it is missing; recreate the board's files from the client folders |
 | `hook record` · `hook guard` | §14. Read the hook payload on stdin |
 | `doctor` | Self-check: Python version; every flow's stages, role agents and skills exist; `flows.json` is valid; the launcher works; the hooks file is valid; workspace backup; captures older than retention |
 
@@ -1047,7 +1052,259 @@ Every entry appended to any job's `history` also appends one line to the client'
 
 `actor` is `"human"` for approval entries, `"agent"` otherwise. The line that takes a job to a terminal status also carries `"record"`: the job's final `job.json` plus its last gate's `counts` and `exam` blocks.
 
-The board itself (a static page with no server, as in Software Factory) is **not part of v0.1**. The log is written from the first version so that the board can be built later from history. `dashboard/` stays empty.
+### 16.1 The board, without a server
+
+The board is the owner's view of the workspace: what waits for them, what is live, what was delivered and how to go back, what is still open, and what the work costs. Its seven views answer those questions; they are not a copy of Software Factory's four.
+
+The CLI is the only writer of job state, so the CLI also keeps the board current: **the writer does the work, not the viewer.** After a state change it rewrites a few small derived files inside the workspace, and the board is one static page that reads them. There is no server, no database, no background process, no file watcher and no build step, and the cost of looking at the board does not grow with the history.
+
+- **A view, never a source.** Everything on the board is derived from the client folders. `agentfactory board rebuild` recreates all of it.
+- **Best effort.** A failure to update the board never fails, delays noticeably or changes the output or the exit code of the command that triggered it. The command says `agentfactory: board not updated: …` on stderr, and a rebuild repairs it.
+- **The board never calls n8n** and never reads captures. "Live" on the board is the factory's last record (`agent.json`, `releases.jsonl`), and the page says so.
+- **Allow-list, not copy.** Board files are built field by field from the lists below; no client file is copied whole and no key is passed through because it happened to be there. Never written, under any key: connector prefixes, workflow ids, version ids, execution ids, credential names or ids, webhook paths or URLs, approver names, scenario `When` lines, replies, transcripts, judge quotes, evidence, prompt text.
+- **Redaction.** Every value marked *(text)* below is free text that a person or an agent wrote. It passes through `board.redact`: every match of a `scan` pattern (§10: secrets, phone-number-shaped strings, e-mail addresses) and every `http://` or `https://` URL is replaced by `•••`, and the result is cut to 400 characters. The board says that something is hidden; it never shows it.
+- **Cutting.** One rule cuts every *(text)* value, whatever its limit (`board.clip`): a text longer than its limit is cut at the last whitespace that fits, loses a trailing separator or opening mark, and ends with `…`, which counts toward the limit. A text is never cut inside a word, except a single word longer than the whole limit.
+- **Approver names.** A note written by an agent may name the person who approved ("approved by … in the conversation"), so the writer also masks, in every *(text)* value of a client's board, every approver name that client's folder records: `approval.by` and `settings_approval.by` of its jobs (job folders and the `record` of terminal event lines), the approval of every release line, the `by` of manual scenario results and judge labels, and `publish.approvers` of `project.json` (`lib/agentfactory/people.py`). The full name and each of its words of three letters or more are matched on word boundaries, ignoring case and accents. The same masking applies to the title a job id is made from (§6.1).
+
+### 16.2 Files
+
+```
+<workspace>/.agentfactory/board/
+├── index.html                 copy of <plugin>/dashboard/index.html, refreshed by `agentfactory dashboard`
+├── version.js                 __af_version("<token>");
+├── workspace.js               __af_workspace({...});
+├── board.lock
+└── c/<client>/
+    ├── state.js               __af_client("<client>", {...});
+    ├── a/<agent>.js           __af_agent("<client>", "<agent>", {...});
+    └── w/<YYYY>-W<WW>.js      __af_week("<client>", "<YYYY>-W<WW>", {...});
+```
+
+- `.agentfactory/` is machine-local and already ignored by the workspace's `.gitignore` (§5.1): the board never reaches git.
+- Every data file is **one function call whose arguments are JSON**, produced with `json.dumps(..., ensure_ascii=True)`, so the file is pure ASCII and safe to load with a `<script>` tag from a `file://` page (which cannot use `fetch`).
+- Writes are atomic (temp file, then replace). On Windows a browser may hold a file for an instant: retry the replace on `PermissionError` for up to about one second, then give up (best effort).
+- `<client>` and `<agent>` are the folder slugs. All updates happen under one lock (`board/board.lock`, the same implementation as the gate lock, a short wait, best effort).
+- Every payload carries `"schema": 1` and `"generated_at"`. Timestamps are UTC as in §3; the page shows local time.
+- `version.js` holds any string that changes on every board write (UTC timestamp with microseconds plus the process id). It is the only file the page polls.
+
+### 16.3 `workspace.js`
+
+```json
+{ "schema": 1, "generated_at": "…", "demo": false,
+  "workspace": { "name": "agencia-boreal", "language": "es",
+                 "backup": { "mode": "git", "auto_commit": true, "auto_push": false } },
+  "n8n": [ { "instance": "main", "bound": true, "probed_at": "…" } ],
+  "clients": [ { "slug": "lumen", "name": "Lumen Propiedades", "readable": true } ] }
+```
+
+`workspace.name` is the name of the workspace folder. `n8n` lists the instances of `agentfactory.json` by label; `bound` says a connector prefix is stored, and the prefix itself is never written. `clients` is every folder under `clients/`, by slug; `name` *(text)* comes from its `project.json`. A client whose `project.json` is missing or invalid has `"readable": false`, `name` equal to its slug, and no files under `c/`. `demo` is true when `agentfactory.json` carries `"demo": true`, which only the demo generator of §16.9 writes.
+
+### 16.4 `c/<client>/state.js`: the live state of one client
+
+```json
+{
+  "schema": 1, "generated_at": "…",
+  "client": { "slug": "lumen", "name": "Lumen Propiedades", "language": "es", "size": "small", "stage": "growth",
+              "summary": "", "instance": "main", "auto_publish_risks": [],
+              "exam_budget": { "runs_per_scenario": 3, "max_tokens": 2000000, "max_executions": 200 } },
+  "brief": [ { "key": "operations", "status": "stale", "confirmed": true, "source": "owner",
+               "last_reviewed": "2026-09-07", "review_after_days": 120, "unknown": 0, "unconfirmed": 0 } ],
+  "rules": [ { "id": "BR-012", "title": "…", "status": "active", "area": "pricing", "agents": ["ventas"],
+               "scenarios": [], "last_reviewed": "2026-11-21" } ],
+  "decisions": { "count": 5, "last": "2026-11-21" },
+  "agents": [ { "…": "an agent summary, see below" } ],
+  "jobs": [ { "…": "an open job, see below" } ],
+  "queue": [ { "type": null, "text": "…", "from": null, "from_title": null, "from_week": null } ],
+  "events": [ { "…": "event-log lines, newest first, at most 60" } ],
+  "weeks": [ { "id": "2026-W49", "finished": 3, "published": 1 } ],
+  "open": [ { "…": "an open-risk item, see below" } ]
+}
+```
+
+- `client.summary` *(text)* is the first paragraph under `## What it is` of `context/business.md`, as one clean line of at most 280 characters; `""` while that section is unanswered. A brief paragraph carries a source note after each fact, so the summary drops every parenthesised group (`(unconfirmed)` and the other source notes: the document's own status is shown in `brief`), keeps only the words of a Markdown link, drops emphasis and code marks, and tidies the spaces that leaves. The other `client` fields come from `project.json` (`instance` is `n8n.instance`; `exam_budget` is the `exam` block).
+- `brief` has one entry for each of the seven context types of §5.5, in that order. `status` is the preflight status of §9.1 (`glossary` is never `stale`); `confirmed` is true when the file says `status: confirmed`; `unknown` counts the topics in `unknown`; `unconfirmed` counts the `(unconfirmed)` marks in the body; `last_reviewed` is null when the file is missing. Staleness depends on the day, so the page recomputes `stale` from `last_reviewed` and `review_after_days`.
+- `rules` is every rule file except the template, by id, newest first. `title` is *(text)*. A rule is *unenforced* when it is `active` and `scenarios` is empty. `decisions.last` is the newest `date` among the ADRs, or null.
+- `queue` is the unchecked lines of `queue.md`, in order; `text` is *(text)*; `type` is null when the line has no tag. A line that ends with the orchestrator's `(from <job id>)` (§5 of the protocol) loses that ending in `text` and gives it as `from`; any other ending stays in the text and `from` is null. `from_title` *(text)* is that job's title, from its folder or from its terminal record, and null when the client has neither. `from_week` is the week file that lists the job once it is finished, and null while it is open or unknown.
+- `events` are event-log lines without `record`, reduced to `at`, `agent`, `job`, `type`, `title` *(text)*, `event`, `from`, `to`, `note` *(text)*, `actor`, `stage`, `status`, `risk`.
+- `weeks` lists every week that has a week file, newest first. `finished` counts its records and `published` those whose `outcome` is `published`. The page uses `finished` to know when a cached week file is stale.
+
+**An agent summary** (one per agent folder, by slug):
+
+```json
+{ "slug": "ventas", "name": "Asistente de ventas", "archetype": "customer-chat", "customer_facing": true,
+  "channels": ["whatsapp"], "status": "live", "adopted": false, "test_door": true,
+  "live": { "n": 7, "kind": "release", "at": "…", "job": "…", "approved": true },
+  "held": null,
+  "go_live": { "status": "confirmed", "total": 5, "done": 5 },
+  "exam": { "at": "…", "job": "…", "mode": "full", "scenarios": 24, "passed": 24, "failed": 0, "skipped": 0,
+            "executions": 58, "tokens": { "input": 1310000, "output": 90000, "cache_read": null },
+            "untested_behavior": false },
+  "scenarios": { "active": 24, "base_required": 10, "base_covered": 10 },
+  "debt": 0, "unenforced_rules": 2 }
+```
+
+- `name` is *(text)*. `test_door` is true when `agent.json` declares one.
+- `live` is the newest line of `releases.jsonl` whose `kind` is `release`, `rollback` or `adopted`: what the factory last recorded as published. Null when the agent was never published. `approved` is true when that line carries an approval.
+- `held` is `{ "n", "at", "job" }` of the newest `held` line while `agent.json` → `status` is `ready`; otherwise null.
+- `go_live` counts the checkboxes of `go-live.md`; null when the file is missing.
+- `exam` is the exam behind the newest line of `releases.jsonl` whose `kind` is `release`, `held` or `rollback`: the `exam` block of that job's `gate.json`, with `failed` and `skipped` as counts. When the job folder is gone, the line's own `gate` block is used and the missing values are null. Null when the agent has no such release or that gate had no exam.
+- `scenarios.active` counts `active` scenario files. `base_required` is the number of base ids of the archetype (§5.9) and `base_covered` how many of them have an `active` scenario or a waiver.
+- `debt` counts the findings of `debt.json`. `unenforced_rules` counts unenforced rules whose `agents` names this agent.
+
+**An open job** (every job whose status is `active`, `needs-info`, `waiting-human` or `blocked`, oldest first):
+
+```json
+{ "id": "20261208-001-regla-precios", "agent": "ventas", "type": "business-rule", "title": "…",
+  "weight": "standard", "risk": "yellow", "stage": "deliver", "status": "waiting-human",
+  "plan": ["preflight", "understand", "specify", "build", "verify", "review", "deliver", "learn"],
+  "attempt": 1, "max_attempts": 3, "customer_facing": true,
+  "kind": "publish", "reason": "…", "waiting_since": "…",
+  "created_at": "…", "updated_at": "…",
+  "approved": false, "settings_approved": false, "dirty_draft": 0,
+  "reviews_required": ["prompt", "conversation", "security"], "reviews": { "prompt": "pass" },
+  "history": [ { "at": "…", "event": "created", "from": null, "to": "preflight", "note": "" } ],
+  "evidence": { "…": "see below, or null before the first gate" } }
+```
+
+- `title`, `reason` and every history `note` are *(text)*. `reason` is the job's `status_reason` without the engine's own English sentences: for a job blocked because its attempts ran out, only what the agent wrote after the engine's prefix (null when nothing is left), since `attempt` and `max_attempts` already say the rest; the `note` of the `blocked` entry is cleaned the same way. The engine owns those sentences in one place (`jobs.py`) and the writer imports them. The `note` of an `approved`, `settings-approved` or `gate` entry is always `""`, here and in `events`: the first two name the approver and the third is an engine sentence. `dirty_draft` is a count. `approved` and `settings_approved` say that an approval is recorded, never by whom.
+- `kind` says what a job that is not `active` waits for, and is null while it is `active`. `blocked` → `blocked`. Otherwise the job's `status_kind` (§6.1) when it has one. Otherwise it is derived: `needs-info` → `question`; `waiting-human` at stage `deliver` → `publish`, at `decide` → `proposal`, at `specify` → `exam`, at `verify` → `manual-test`, and anywhere else null: the writer does not guess what an unlabelled wait is for, and the page shows it as a question the owner answers in the conversation.
+- `waiting_since` is the `at` of the newest history entry that set the job's current status; null while `active`.
+
+**Evidence** is the job's last `gate.json`, reduced:
+
+```json
+{ "pass": true, "mode": "full", "risk": "yellow", "at": "…", "can_auto_publish": false, "reasons": 0,
+  "versions": [ { "key": "main", "sha": "3f9a2c" } ],
+  "rules": [ { "rule": "failing-scenario-first", "pass": true } ],
+  "structure": { "checks": 24, "errors": 0, "known": 0, "warnings": 1,
+                 "findings": [ { "rule": "overview-note", "workflow": "main", "node": null, "severity": "warning", "known": false } ] },
+  "changes": [ { "kind": "prompt-file", "workflow": null, "node": null, "risk": "yellow" } ],
+  "counts": { "nodes_changed": 1, "files_changed": 2 },
+  "exam": { "mode": "full", "scenarios": 25, "passed": 25, "failed": [], "skipped": [], "manual": ["SC-023"],
+            "executions": 61, "tokens": { "input": 1400000, "output": 100000, "cache_read": null },
+            "budget_exhausted": false, "untested_behavior": false, "uncalibrated_questions": 0,
+            "results": [ { "scenario": "SC-025", "title": "…", "level": "behavior", "runs": 3, "passed": 3,
+                           "result": "pass", "new": true } ] } }
+```
+
+- `reasons` is the number of entries in the gate's `reasons`. The engine's English sentences are never written to the board: the page words each failure in Spanish from the ids here (a failed gate rule, a structure error that is not known debt, a failed or missing scenario, an exhausted budget) and points to the job folder for the rest.
+- `versions[].sha` is the first six hex characters of that export's `sha256`: enough to show that what was examined is what will be published, and not an n8n id.
+- `structure.findings` lists only the checks that did not pass; `checks` counts all of them. `changes` is capped at 200; node names are workflow node names.
+- `exam` is null when the gate ran none. `results` is the gate's own list (§8.6) plus the scenario's `title` *(text)* and `new`, true when this job added the scenario file.
+
+**An open-risk item.** The writer computes the list, so every view counts the same things:
+
+```json
+{ "kind": "unenforced-rule", "agent": "ventas", "ref": "BR-012", "title": "…", "since": "2026-11-21", "detail": {} }
+```
+
+| `kind` | One item per | `ref` · `since` · `detail` |
+|---|---|---|
+| `untested-behavior` | `live` agent with no test door, or whose `exam` is null or says `untested_behavior` | null · `live.at` · `{ "cause": "no-test-door" \| "never-examined" \| "skipped" }` |
+| `debt` | finding of `debt.json` | the structure rule id · the finding's `since` · `{ "workflow", "node" }` |
+| `blocked` | job with status `blocked` | the job id · `waiting_since` · `{ "attempt", "max_attempts", "stage" }` |
+| `unenforced-rule` | unenforced rule | the rule id · its `last_reviewed` · `{}`; `agent` is the first of its `agents`, or null |
+| `held` | agent with status `ready` | null · `held.at` · `{ "pending_steps" }`, the unchecked items of `go-live.md` |
+| `brief` | brief entry whose status is `draft`, `stale`, `partial` or `missing` | the key · its `last_reviewed` · `{ "status", "review_after_days" }` |
+
+`title` is *(text)*: the job's or the rule's title, null for the other kinds. The order is the order of the table.
+
+### 16.5 `c/<client>/a/<agent>.js`: one agent
+
+Loaded only when its page is opened.
+
+```json
+{ "schema": 1, "generated_at": "…",
+  "agent": { "…": "the agent summary of §16.4" },
+  "workflows": [ { "key": "main", "role": "main", "published": true, "published_at": "…" } ],
+  "releases": [ { "n": 7, "kind": "release", "at": "…", "job": "…", "title": "…", "type": "voice", "returns_to": null,
+                  "approved": true, "live": true,
+                  "gate": { "mode": "full", "risk": "yellow", "scenarios": 24, "passed": 24 } } ],
+  "scenarios": [ { "id": "SC-011", "title": "…", "level": "behavior", "status": "active", "rules": ["BR-009"],
+                   "tags": ["handoff"], "base": "handoff-on-request", "waived": false,
+                   "last": { "result": "pass", "runs": 3, "passed": 3, "at": "…", "job": "…" } } ],
+  "base": { "required": ["handoff-on-request"], "missing": [] },
+  "tools": [ { "name": "buscar_propiedades", "summary": "…", "effect": "read", "approval": null } ],
+  "rules": [ { "id": "BR-009", "title": "…", "status": "active", "scenarios": 2 } ],
+  "debt": [ { "rule": "error-workflow", "workflow": "main", "node": null, "since": "2026-11-12", "job": "…" } ],
+  "go_live": { "status": "draft", "total": 5, "done": 4, "pending": ["…"] },
+  "judge": { "labels": 10, "agree": 9 } }
+```
+
+- `releases` is `releases.jsonl`, newest first, at most 100. `title` *(text)* and `type` come from the job named by the line (null when it cannot be found). `live` is true on the line that the summary's `live` points to.
+- `scenarios` is every scenario file except the template, by id; `title` is *(text)*. `last` is that scenario's entry in the newest `gate.json` (by `at`) among this agent's delivered jobs whose `exam.results` names it; null when it never ran in one.
+- `tools` come from `agent.json` → `ai.tools`. `summary` *(text)* is the first sentence of the first non-empty line of the tool's description file, without Markdown marks, at most 160 characters: the file is written for the model, and the board only says what the tool does. `approval` is null, `human-review` or `waived`.
+- `rules` is the client's rules whose `agents` names this agent, with a count of scenarios.
+- `go_live.pending` holds the text of each unchecked item, *(text)*. `judge` counts the lines of `tests/judge-labels.jsonl` and those that agree; null when the file is missing or empty.
+
+### 16.6 Week files: finished jobs
+
+`w/<YYYY>-W<WW>.js` holds the jobs that reached a terminal status in that ISO week of `finished_at`, taken in the machine's **local** time zone: the page runs on the same machine and computes "this week" the same way. Payload: `{ "schema": 1, "week": "2026-W49", "jobs": [ <record>… ] }`, ordered by `finished_at`.
+
+```json
+{ "id": "…", "agent": "ventas", "type": "voice", "title": "…", "weight": "standard", "risk": "yellow",
+  "status": "done", "outcome": "published", "release": { "n": 7, "kind": "release", "returns_to": null },
+  "plan": ["preflight", "understand", "specify", "build", "verify", "review", "deliver", "learn"],
+  "created_at": "…", "finished_at": "…", "approved": true, "attempts": 1, "first_pass": true,
+  "stages": [ { "stage": "build", "seconds": 2640 } ],
+  "waiting_seconds": { "needs-info": 0, "waiting-human": 7200, "blocked": 0 },
+  "reason": null, "parent": null, "children": [],
+  "history": [ "… as in an open job …" ],
+  "evidence": { "…": "as in an open job, or null" } }
+```
+
+- A record is built from the `record` of the terminal line in `events.jsonl`, so the week files can be rebuilt after job folders are deleted. `evidence` comes from the job folder's `gate.json` while it exists; without it, only `pass`, `mode`, `risk`, `at`, `counts` and `exam` are filled.
+- `outcome`: `published` (delivery `published`, release kind `release`) · `rollback` (release kind `rollback`) · `adopted` (release kind `adopted`) · `held` · `recorded` (delivery `recorded`, or a `done` job that recorded no delivery) · `not-delivered` (status `cancelled` or `rejected`) · `split`. `release` is the line of `releases.jsonl` this job wrote, or null.
+- `finished_at` is the `at` of the history entry that made the job terminal. `first_pass` is true when the job's first gate passed, false when it failed, null when it never ran one. `reason` *(text)* is the `status_reason` of a job that was not delivered, cleaned as in an open job; null for a `split` job, whose `children` say what it became. `plan` is the job's plan, so the page can tell a stage that did not apply from one the job never reached.
+- `stages` is the time spent in each stage **while the status was `active`**, summed over attempts, in plan order; `waiting_seconds` is the time spent in each waiting status. Both come from walking `history` once and together add up to `finished_at − created_at`.
+
+### 16.7 When the board is written
+
+| Trigger | Written |
+|---|---|
+| Any job save (`job create`, `advance`, `back`, `set-status`, `resume`, `review`, `approve`, `set`, `split`) | The client's `state.js`; the week file when the job became terminal; `version.js` |
+| `gate`, `deliver record`, `deliver hold`, `debt sync`, `exam record-manual` | The client's `state.js`, the agent's file; `version.js` |
+| `queue add`, `queue next` (when it takes an item), `preflight`, `context touch`, `rules index` | The client's `state.js`; `version.js` |
+| `workspace init`, `client init`, `agent init`, `agent bind`, `n8n bind`, `n8n probe` | `workspace.js` and what the command created; `version.js` |
+| `board rebuild [--client C]` | Everything for the workspace, or for one client: `workspace.js`, each `state.js`, every agent file, the week files replayed from `events.jsonl` and completed with the finished jobs that only the job folders still have, `version.js`. Files of clients and agents that no longer exist are removed |
+| `dashboard [--open]` | Makes sure the board exists and has the current `schema` (otherwise rebuilds), copies the page to `board/index.html`, prints `{ "dir", "page", "url" }`. `--open` opens it in the default browser with the standard library's `webbrowser` and adds `"opened"`: whether a browser took it |
+
+Every update of a client also rewrites the agent files whose content changed, whatever the trigger: a job's title or a rule shows on an agent's page too. The hooks (`hook record`, `hook guard`) never write the board. An incremental update that finds a file it needs missing, unreadable or with another `schema` rebuilds that client instead. An incremental update and a rebuild of the same folders give the same files, `generated_at` aside. Commands run outside a workspace write nothing.
+
+### 16.8 The page
+
+`dashboard/index.html`: one self-contained static file (HTML, CSS and JavaScript inline, no build step, no dependency), opened from `board/index.html` with `file://`.
+
+- It defines `__af_version`, `__af_workspace`, `__af_client`, `__af_agent` and `__af_week`, then loads data **only** by adding `<script src>` tags relative to itself, with a cache-busting query.
+- It polls `version.js` every 10 seconds while the tab is visible, pauses when hidden, and checks at once when the tab becomes visible again. Only when the token changed does it reload `workspace.js` and each `state.js`. Agent files load when an agent page opens and week files on demand; both stay cached until the token changes or, for a week, its `finished` count does. It repaints only when what it shows changed, and keeps scroll position and focus.
+- **Every string that comes from data is inserted as text** (`textContent`, `createTextNode`, attributes set through the DOM). The file contains no `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write` or `eval`.
+- The interface is in **Spanish (rioplatense)**: it is the owner's own board. Every interface string lives in one table in the file. Ids from the engine (stages, statuses, risks, flow types, waiting kinds, gate rules, structure rules, change kinds, outcomes, effects, archetypes, base scenarios) are worded through that table; an id with no entry is shown as it is, never as an English sentence. Code and comments stay in English.
+- Views, by hash route:
+
+| Route | View | Answers |
+|---|---|---|
+| `#/` | Hoy | What waits for the owner, what is attending people, what moved |
+| `#/cliente/<client>` | Cliente | The brief, the rules, the agents, the open jobs and the queue of one client |
+| `#/cliente/<client>/agente/<agent>` | Agente | What is live, the exam scenario by scenario, every release and how to go back, what the agent may touch |
+| `#/cliente/<client>/trabajo/<job-id>` | Trabajo | The file of one job: what is asked of the owner, its path through the stages, the evidence |
+| `#/entregas` | Entregas | Every finished job, day by day, with its outcome; filters by outcome |
+| `#/abierto` | Riesgo abierto | The `open` items of every client, grouped by kind, with how each one is closed |
+| `#/metricas` | Métricas | Time from request to delivery, gate first-pass rate, rollbacks, exam cost, where the time goes |
+
+- **Hoy** lists, oldest first within each group, the jobs that are not `active` (blocked jobs last, and counted) and, for every agent with a `held` release and no waiting job of its own, one `owner-step` item. The menu shows three counts: those items, the jobs finished in the last seven days, and the `open` items. Under the waiting items Hoy shows, each only when it has content: the `active` jobs; at most four rows of what is most worth a look, from the `open` items (untested behaviour by agent, blocked jobs, held agents, structure debt by agent, rules without a scenario by client, brief documents by client), each with how it is closed; and the first five queued requests across clients. Wherever structure findings are listed (an agent, the open-risk view, a gate), the page groups them by rule and shows the count and the nodes; in a gate that passed they are shown as recorded debt, not as failures.
+- **Trabajo** finds an open job in `state.js` and a finished one in its week file (links to finished jobs carry `?w=<week>`).
+- **Agente** has a *vista para mostrar*: a toggle that hides the menu, the other clients and the jobs in progress, for sharing the screen.
+- **Métricas** is computed in the page from the week files of the last 30 days. What the factory does not measure is shown as not measured: the cost of a live agent in production, and money (there is no price list).
+- **No action buttons.** The board shows; the owner answers in Claude. Where something is asked of the owner, the page says what to say or which command to run.
+- **States.** `version.js` cannot be loaded: the page explains how to create the board (`agentfactory dashboard`). No clients: the first steps (connect n8n, `/agentfactory:new-client` or `/agentfactory:adopt`, `/agentfactory:new-agent`). An n8n instance that is not bound, or whose last probe is older than 24 hours, is flagged. A client with no agents, an empty list in any view, a client that is not `readable` or whose file does not load (`agentfactory board rebuild`), an unknown route, and a script error each have their own message. Every status is shown with a shape and a word, never with color alone.
+- Target: WCAG 2.2 AA (contrast 4.5:1 for text, everything reachable by keyboard with a visible focus, 44 px targets, no motion when the system asks for none). Below 1000 px the menu moves to the top and columns stack; wide tables scroll inside their own box.
+- The only optional network request is the font stylesheet; with no network the page falls back to system fonts and works fully.
+
+### 16.9 Demo board and tests
+
+`dashboard/demo.py --out <dir>` writes a demo workspace with invented clients, agents, jobs, releases and history (no real name, number, address or id anywhere), builds its board with the real writer, sets `demo: true` and copies the page, then prints the same JSON as `dashboard`. Its dates are relative to the moment it runs, so the demo always looks recent. It covers every state the page draws: each waiting kind, each job status, each outcome, each open-risk kind, an adopted agent with debt and no test door, a held agent, a client with no agents and a client that is not readable.
+
+Tests, all under `tests/` and run by `unittest` discovery: the board writer (every trigger of §16.7, incremental equals rebuild, redaction, the allow-list with planted secrets, numbers, URLs, ids and prefixes that must appear in no board file, best effort, schema change, week assignment); a contract test that validates every file of the demo board against this section; static checks of the page (one file, no HTML sinks, no external script); and a smoke test that opens every route of the demo board in a headless browser and is skipped when none is installed.
 
 ## 17. Open facts and the probe
 
@@ -1107,5 +1364,6 @@ A package is done when its files exist, follow this spec, and:
 
 - **core:** `py -3 -m unittest discover -s tests` passes on Windows; the tests cover the state machine's refusals (every rule of §6.2), the recorder (every response shape, scrubbing, the no-workspace fast exit), the guard (every row of §14.2, fail-closed), exports (start, draft, live, staleness, dirty draft), the diff and every risk class, every structure rule (a passing and a failing fixture each), debt (known versus new, shrinking), scenario parsing and every `Then` check, the exam (plan, freeze, the `next`/`record` loop for each `test_door.input` kind, budget stop, void on version change, judge quote check, baseline runs), the gate (pass, each failure, each mode, weight upgrade, lock, each gate rule, `reviews_required`), delivery (each action, release records, snapshots, adopt, hold), preflight statuses, the scan and the frontmatter parser, using a throwaway workspace created in a temp directory and synthetic captures; `agentfactory doctor` runs; `claude plugin validate .` was run and its output reported.
 - **team / flows / knowledge:** every name referenced exists in this spec or in `flows/flows.json`; no placeholder text; nothing client-specific; English only; every knowledge practice has a source in `SOURCES.md`.
+- **board:** the tests of §16.9 pass; opened as a local file with no network, the page renders the demo board in every view and every state of §16.8; `agentfactory dashboard --open` opens the board of a real workspace, including one that has no clients yet; no board file and no file in the repository holds a real name, number, address or id.
 
 Final report of every package: what was built, what was verified and how, and any place where this spec was ambiguous or wrong.

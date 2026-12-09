@@ -51,6 +51,8 @@ Flows with mode `none` (`new-client`, `decision`) have no verify stage. In a pla
 
 ## Failure handling
 
+Every `--reason`, `--note`, title and `queue add` line below is an English placeholder: the owner reads the real text on the board, so write it as `orchestrator/PROTOCOL.md` §5 (*What the owner reads*) says.
+
 - **`pass: false`** in a plan with a build stage → `agentfactory job back <id> --to build --reason "<every entry of reasons, verbatim>"`, then dispatch the builder with the attempt line (`orchestrator/PROTOCOL.md` §8). Paraphrase loses detail: pass the reasons as written.
 - **`pass: false` in `go-live`** (no build stage) → `agentfactory job set-status <id> blocked --reason "<reasons>"`, and open a fix job for the agent (`bugfix` or `enhancement`) whose request quotes the reasons. A blocked job still holds the draft: cancel the `go-live` job before the fix job enters build. The fix job's own delivery publishes or holds the agent (first publication); `go-live` runs again only if it is held again.
 - **`pass: false` in an audit** (it can fail only for something other than findings: a stale export, a changed `project.json`, workflow changes during the job) → fix the cause, repeat from step 1.

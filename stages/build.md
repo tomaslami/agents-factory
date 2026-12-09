@@ -33,9 +33,11 @@ Flow notes: in `adopt` the builder writes the agent folder only (declarations, `
 
 ## Failure handling
 
-- **`NEEDS-INFO Settings change needs approval: …`** → describe the change and its effect to the owner in plain language; only if they approve, `agentfactory job approve <id> --by "<name>" --scope settings`, record the approved change in the context pack, and dispatch the builder again (`orchestrator/PROTOCOL.md` §10).
-- **Other `NEEDS-INFO`** → `agentfactory job set-status <id> needs-info --reason "<question>"`, ask, record, `agentfactory job resume <id>`, dispatch again.
+Every `--reason`, `--note`, title and `queue add` line below is an English placeholder: the owner reads the real text on the board, so write it as `orchestrator/PROTOCOL.md` §5 (*What the owner reads*) says.
+
+- **`NEEDS-INFO Settings change needs approval: …`** → `agentfactory job set-status <id> waiting-human --kind settings --reason "<the change in one line>"`; describe the change and its effect to the owner in plain language; only if they approve, `agentfactory job approve <id> --by "<name>" --scope settings` and record the approved change in the context pack; in either case `agentfactory job resume <id>` and dispatch the builder again, which makes the change only if it was approved (`orchestrator/PROTOCOL.md` §10).
+- **Other `NEEDS-INFO`** → `agentfactory job set-status <id> needs-info --kind question --reason "<question>"`, ask, record, `agentfactory job resume <id>`, dispatch again.
 - **`BLOCKED` because the guard denied a call** → do not ask the builder to find another way. Read the reason: it is either a protocol mistake (the builder tried something outside its class) or a missing approval. Fix the cause, then dispatch again.
-- **`BLOCKED` for anything else** (a credential the owner must create, a node the instance does not have) → tell the owner exactly what is needed; `agentfactory job set-status <id> blocked --reason "<reason>"` or `waiting-human` while they do it.
+- **`BLOCKED` for anything else** (a credential the owner must create, a node the instance does not have) → tell the owner exactly what is needed; `agentfactory job set-status <id> blocked --reason "<reason>"` or `waiting-human --kind owner-step` while they do it.
 - **The draft fetch is missing** (`export take --as draft` exits 2 in verify) → dispatch the explorer's fetch duty, then retry.
 - **The job is cancelled or blocked after settings changed** → tell the owner exactly which settings stay changed in n8n (§9.4 of the spec: settings are not undone by abandoning a job).

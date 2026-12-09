@@ -32,7 +32,9 @@ In `new-client` there is no agent and no export: the explorer reads the instance
 
 ## Failure handling
 
-- **Fetch duty `BLOCKED`** because a workflow is not available to MCP → tell the owner which workflow and that they must make it available to MCP in n8n; `agentfactory job set-status <id> waiting-human --reason "<workflow> not available to MCP"`; resume when they confirm.
+Every `--reason`, `--note`, title and `queue add` line below is an English placeholder: the owner reads the real text on the board, so write it as `orchestrator/PROTOCOL.md` §5 (*What the owner reads*) says.
+
+- **Fetch duty `BLOCKED`** because a workflow is not available to MCP → tell the owner which workflow and that they must make it available to MCP in n8n; `agentfactory job set-status <id> waiting-human --kind owner-step --reason "<workflow> not available to MCP"`; resume when they confirm.
 - **`export take` exits 2** (a missing or stale capture) → it names the call to make: dispatch the explorer's fetch duty again, then retry.
 - **Rules, decisions or areas the context pack lacked** → fold them into the pack before build.
 - **Red changes** in the risk read (credentials, entry checks, the test door, external or irreversible tools, data files, sensitive settings) → the builder is dispatched on `opus`; if the job's weight is lighter than the risk requires, re-plan or let the gate upgrade it, and tell the owner.

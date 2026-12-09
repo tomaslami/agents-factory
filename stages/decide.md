@@ -27,6 +27,8 @@ Choose how the job will be built — the simplest design that works for this bus
 
 ## Failure handling
 
+Every `--reason`, `--note`, title and `queue add` line below is an English placeholder: the owner reads the real text on the board, so write it as `orchestrator/PROTOCOL.md` §5 (*What the owner reads*) says.
+
 Before advancing, the orchestrator:
 
 - **Presents the decision to the owner** in plain language, in the client's language, with the monthly cost: in `new-agent` this is one of the fixed stops of `flows/new-agent.md`; in other flows when the decision changes what the owner sees, what it costs, or a rule. The owner's answer goes into the context pack. A rejection or a change sends the architect back with the owner's words.
@@ -35,4 +37,4 @@ Before advancing, the orchestrator:
 - **Settings changes on a live agent** named in the decision: describe each to the owner now and record the answer (`orchestrator/PROTOCOL.md` §10); the builder may not make them otherwise.
 - **Conflict** with an accepted ADR or a rule → `agentfactory job set-status <id> waiting-human --reason "Conflicts with <id>"` and the options.
 - **`decision` flow** (`human_approval: none`): the owner accepts or rejects the recommendation in the conversation; the orchestrator files the ADR in learn as `accepted` only if they accepted it, otherwise as `proposed`.
-- **`NEEDS-INFO`** → `needs-info`, ask, record, resume, dispatch again. **`BLOCKED`** → `blocked` with the reason.
+- **`NEEDS-INFO`** → `needs-info --kind question`, ask, record, resume, dispatch again. **`BLOCKED`** → `blocked` with the reason.

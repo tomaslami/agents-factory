@@ -8,7 +8,7 @@ import json
 import support
 from agentfactory import agents, n8n, workspace
 from agentfactory.errors import Refused, UsageError
-from agentfactory.util import read_json, utc_now
+from agentfactory.util import read_json, today, utc_now
 
 
 class WorkspaceTests(support.WorkspaceTestCase):
@@ -45,7 +45,8 @@ class WorkspaceTests(support.WorkspaceTestCase):
         self.assertEqual((project["name"], project["slug"], project["language"]), ("Demo Shop", "demo-shop", "en"))
         self.assertIn("context/business.md", result["last_reviewed_set"])
         text = (tw.root / "clients" / "demo-shop" / "context" / "business.md").read_text(encoding="utf-8")
-        self.assertIn(f"last_reviewed: {utc_now().date().isoformat()}", text)
+        # ``last_reviewed`` is the owner's local day (util.today), not the UTC date.
+        self.assertIn(f"last_reviewed: {today().isoformat()}", text)
         with self.assertRaises(Refused):
             workspace.init_client(tw.ws, "Demo Shop", support.REPO, templates=support.TEMPLATES)
 

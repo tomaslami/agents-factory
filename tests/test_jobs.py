@@ -107,6 +107,25 @@ class CreateTests(JobTestCase):
         with self.assertRaises(Exception):
             jobs.create(self.store, "bugfix", "x", agent="ghost")
 
+    def test_id_carries_no_personal_data_or_secret(self):
+        # The id is a folder name, an event key and a board key; the title is kept as written.
+        cases = {
+            "Llamar al +54 9 11 5555-0000 hoy": ("llamar-al-hoy", ["54", "5555", "0000"]),
+            "Escribir a ana.perez@correo-demo.com.ar": ("escribir-a", ["ana", "perez", "correo", "demo"]),
+            "Revisar https://hooks.demo.example/webhook/abc123?token=1": ("revisar", ["hooks", "webhook", "abc123", "token"]),
+            "Rotar la clave sk-ant-AbCdEfGhIjKlMnOpQrSt": ("rotar-la-clave", ["sk", "abcdef"]),
+            "api_key = 0123456789abcdef0123456789abcdef": ("job", ["api", "key", "0123456789"]),
+            "+54 9 11 5555-0000": ("job", ["54", "5555"]),
+        }
+        for title, (slug, absent) in cases.items():
+            with self.subTest(title=title):
+                job = self.new(title=title)
+                self.assertRegex(job["id"], rf"^\d{{8}}-\d{{3}}-{slug}$")
+                for fragment in absent:
+                    self.assertNotIn(fragment, job["id"].split("-", 2)[2])
+                self.assertEqual(job["title"], title)
+                self.assertTrue(self.folder(job).is_dir())
+
     def test_resolve_prefix(self):
         job = self.new()
         self.assertEqual(self.store.resolve_id(job["id"][:12]), job["id"])
@@ -327,6 +346,57 @@ class StatusTests(JobTestCase):
         self.refused(jobs.resume, self.store, job["id"])
         self.assertEqual(jobs.advance(self.store, job["id"])["stage"], "understand")
 
+    def test_status_kind(self):
+        job = self.new()
+        self.assertIsNone(job["status_kind"])
+        for status in ("blocked", "active", "cancelled"):
+            with self.assertRaises(UsageError):
+                jobs.set_status(self.store, job["id"], status, "x", kind="publish")
+        with self.assertRaises(UsageError):
+            jobs.set_status(self.store, job["id"], "waiting-human", "x", kind="coffee")
+        waiting = jobs.set_status(self.store, job["id"], "waiting-human", "Owner approves the publication",
+                                  kind="publish")
+        self.assertEqual((waiting["status"], waiting["status_kind"]), ("waiting-human", "publish"))
+        self.assertEqual(self.store.load(job["id"])["status_kind"], "publish")
+        # Same status, same kind: refused; same status, another kind: what it waits for changed.
+        self.refused(jobs.set_status, self.store, job["id"], "waiting-human", "again", kind="publish")
+        self.assertEqual(jobs.set_status(self.store, job["id"], "waiting-human", "settings first",
+                                         kind="settings")["status_kind"], "settings")
+        self.assertIsNone(jobs.resume(self.store, job["id"])["status_kind"])
+        self.assertEqual(jobs.set_status(self.store, job["id"], "needs-info", "A fact", kind="question")["status_kind"],
+                         "question")
+        # Not given: null. Blocked takes none, and a terminal job keeps none.
+        self.assertIsNone(jobs.set_status(self.store, job["id"], "waiting-human", "No kind")["status_kind"])
+        jobs.set_status(self.store, job["id"], "needs-info", "Again a fact", kind="question")
+        self.assertIsNone(jobs.set_status(self.store, job["id"], "blocked", "Stuck")["status_kind"])
+        jobs.set_status(self.store, job["id"], "needs-info", "A fact", kind="question")
+        self.assertIsNone(jobs.set_status(self.store, job["id"], "cancelled", "Withdrawn")["status_kind"])
+        self.assertIsNone(self.store.load(job["id"])["status_kind"])
+
+    def test_status_kind_cleared_on_active_and_old_jobs(self):
+        job = self.new()
+        jobs.set_status(self.store, job["id"], "needs-info", "A fact", kind="question")
+        self.assertIsNone(jobs.set_status(self.store, job["id"], "active", None)["status_kind"])
+        # A job written before v0.2 has no key: it reads as null and gets one on its next save.
+        path = self.folder(job) / "job.json"
+        old = read_json(path)
+        del old["status_kind"]
+        support.write_json(path, old)
+        self.assertNotIn("status_kind", self.store.load(job["id"]))
+        self.assertIsNone(jobs.set_status(self.store, job["id"], "waiting-human", "Owner")["status_kind"])
+
+    def test_set_status_kind_cli(self):
+        job = self.new()
+        base = ["--workspace", str(self.tw.root), "--client", self.client.slug, "job", "set-status", job["id"]]
+        code, out, _ = support.run_main(base + ["waiting-human", "--reason", "Publish?", "--kind", "publish"],
+                                        self.tw.root)
+        self.assertEqual((code, out["status_kind"]), (0, "publish"))
+        code, out, _ = support.run_main(base + ["blocked", "--reason", "x", "--kind", "publish"], self.tw.root)
+        self.assertEqual(code, 1)
+        self.assertIn("--kind", out["error"])
+        code, out, _ = support.run_main(base + ["needs-info", "--reason", "x", "--kind", "nope"], self.tw.root)
+        self.assertEqual(code, 1)
+
     def test_terminal_is_final(self):
         job = self.new()
         jobs.set_status(self.store, job["id"], "cancelled", "Owner withdrew it")
@@ -484,6 +554,32 @@ class JobCliTests(JobTestCase):
         self.assertEqual(code, 0)
         code, out, _ = support.run_main(["job", "show", job_id], self.client.dir)
         self.assertEqual(code, 0)
+
+    def run_ok(self, *args):
+        code, out, err = support.run_main(list(args), self.client.dir)
+        self.assertEqual(code, 0, f"{args}: {out} {err}")
+        return out.get("job", out) if isinstance(out, dict) else out
+
+    def test_settings_change_waits_then_is_approved_or_declined(self):
+        """PROTOCOL 10: wait with kind settings, then approve with scope settings and resume, or just resume."""
+        job_id = self.new()["id"]
+        waiting = self.run_ok("job", "set-status", job_id, "waiting-human", "--kind", "settings",
+                              "--reason", "Timeout of main from 60 s to 120 s")
+        self.assertEqual((waiting["status"], waiting["status_kind"]), ("waiting-human", "settings"))
+        approved = self.run_ok("job", "approve", job_id, "--by", "Owner Demo", "--scope", "settings")
+        self.assertEqual((approved["status"], approved["status_kind"]), ("waiting-human", "settings"))
+        self.assertEqual(approved["settings_approval"]["by"], "Owner Demo")
+        self.assertIsNone(approved["approval"])  # the delivery is not approved by it
+        resumed = self.run_ok("job", "resume", job_id)
+        self.assertEqual((resumed["status"], resumed["status_kind"]), ("active", None))
+        self.assertEqual(self.store.load(job_id)["settings_approval"]["by"], "Owner Demo")
+
+        declined_id = self.new(title="Change the error workflow")["id"]
+        self.run_ok("job", "set-status", declined_id, "waiting-human", "--kind", "settings",
+                    "--reason", "Error workflow of main to the shared one")
+        resumed = self.run_ok("job", "resume", declined_id)
+        self.assertEqual((resumed["status"], resumed["status_kind"]), ("active", None))
+        self.assertIsNone(self.store.load(declined_id)["settings_approval"])
 
 
 if __name__ == "__main__":

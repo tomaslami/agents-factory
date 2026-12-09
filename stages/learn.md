@@ -22,6 +22,8 @@ The orchestrator. No role agent runs in learn.
 
 ## Steps
 
+Every `--reason`, `--note`, title and `queue add` line below is an English placeholder: the owner reads the real text on the board, so write it as `orchestrator/PROTOCOL.md` §5 (*What the owner reads*) says.
+
 1. **Update what the job touched**, together:
    - `context/*.md` — facts the job established (what is live today in `status.md`, new credentials or channels in `systems.md`, the voice in `voice.md` after a `voice` job). Business facts need the owner's words or end with `(unconfirmed)`. Keep each file's frontmatter and required headings. `agentfactory context touch <key> --confirm` only for documents the owner confirmed during this job.
    - `rules/` — `deprecated` for a rule the job retired (if it was not already set when the owner confirmed the retirement), `scenarios` and `Where it lives` as delivered. A rule becomes `active` only when the owner confirms it (normally in specify); never activate one the owner did not confirm. Then `agentfactory rules index` and `agentfactory rules check`.

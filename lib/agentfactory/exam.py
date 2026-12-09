@@ -1185,7 +1185,36 @@ def scenario_results(plan_doc: dict[str, Any], state: dict[str, Any], job_dir: P
 def _empty_block() -> dict[str, Any]:
     return {"mode": None, "scenarios": 0, "passed": 0, "failed": [], "skipped": [], "manual": [], "executions": 0,
             "tokens": {"input": 0, "output": 0, "cache_read": None}, "budget_exhausted": False,
-            "imported_evidence": 0, "untested_behavior": False, "uncalibrated_questions": []}
+            "imported_evidence": 0, "untested_behavior": False, "uncalibrated_questions": [], "results": []}
+
+
+#: ``exam.results[].result`` (SPEC 8.6) for each per-scenario result of :func:`scenario_results`.
+RESULT_OF = {"pass": "pass", "fail": "fail", "skipped": "skipped", "incomplete": "missing",
+             "pending-judge": "missing", "not-recorded": "missing"}
+
+
+def result_entries(plan_doc: dict[str, Any], results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``exam.results`` of ``gate.json``: one entry per planned scenario, in plan order (SPEC 8.6).
+
+    ``runs`` is the number of planned runs and ``passed`` the number that passed.
+    A scenario with no complete result (runs or Judge answers missing, a manual
+    scenario not recorded) is ``missing``; a manual one is ``manual-pass`` or
+    ``manual-fail``. Evidence under ``raw/`` is not kept: this list is the record.
+    """
+    planned = {e["id"]: e for e in plan_doc.get("scenarios") or [] if isinstance(e, dict) and e.get("id")}
+    out = []
+    for item in results:
+        entry = planned.get(item["scenario"]) or {}
+        runs = entry.get("runs") if isinstance(entry.get("runs"), int) and entry.get("runs") > 0 else 1
+        level = item.get("level")
+        if level == "manual" and item["result"] in ("pass", "fail"):
+            value = "manual-" + item["result"]
+            passed = 1 if item["result"] == "pass" else 0
+        else:
+            value = RESULT_OF.get(item["result"], "missing")
+            passed = sum(1 for run in item.get("runs") or [] if run.get("result") == "pass")
+        out.append({"scenario": item["scenario"], "level": level, "runs": runs, "passed": passed, "result": value})
+    return out
 
 
 def result(store: Any, job: Any, draft_versions: dict[str, str] | None = None,
@@ -1270,6 +1299,7 @@ def result(store: Any, job: Any, draft_versions: dict[str, str] | None = None,
         "budget_exhausted": bool(state.get("budget_exhausted")), "imported_evidence": imported,
         "untested_behavior": any(s["reason"] == "no-test-door" for s in skipped),
         "uncalibrated_questions": calib["uncalibrated"],
+        "results": result_entries(plan_doc, results),
     }
     return {"exists": True, "ended": ended, "void": void, "valid": not problems, "problems": problems,
             "frozen_changed": frozen_changed, "versions": versions, "block": block, "scenarios": results}

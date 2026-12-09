@@ -49,6 +49,8 @@ COMMANDS: list[tuple[str, str]] = [
     ("scan", "scan"),
     ("checkpoint", "checkpoint"),
     ("queue", "queue"),
+    ("dashboard", "board"),
+    ("board", "board"),
     ("doctor", "doctor"),
 ]
 
@@ -208,11 +210,13 @@ def main(argv: list[str] | None = None, plugin_root: Path | None = None, cwd: Pa
 
     plugin_root = Path(plugin_root) if plugin_root else Path(__file__).resolve().parents[2]
     message = ""
+    ctx = None
     try:
         args = build_parser().parse_args(argv)
         if args.command == "hook":
             return _hook(args.action)
-        payload, code, message = args.handler(Ctx(args, plugin_root, cwd))
+        ctx = Ctx(args, plugin_root, cwd)
+        payload, code, message = args.handler(ctx)
     except HelpShown:
         payload, code = {"ok": True, "help": "printed on stderr"}, 0
     except AFError as exc:
@@ -226,4 +230,16 @@ def main(argv: list[str] | None = None, plugin_root: Path | None = None, cwd: Pa
     _emit(payload)
     if message:
         sys.stderr.write(f"agentfactory: {message}\n")
+    if ctx is not None:
+        _update_board(ctx, payload, code)
     return code
+
+
+def _update_board(ctx: Any, payload: Any, code: int) -> None:
+    """SPEC 16.7: keep the board current. Best effort: never changes stdout or the exit code."""
+    try:
+        from . import board
+    except Exception as exc:  # noqa: BLE001 - a broken board module must not break any command
+        sys.stderr.write(f"agentfactory: board not updated: {type(exc).__name__}: {exc}\n")
+        return
+    board.after_command(ctx, payload, code)

@@ -1,6 +1,6 @@
 {
   "name": "agentfactory",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Agents factory: guided flows, a team of role agents and a deterministic gate for building AI agents and automations in n8n through the official n8n connector.",
   "license": "UNLICENSED",
   "keywords": ["n8n", "ai-agents", "automation", "workflow", "factory"],

@@ -81,5 +81,5 @@ Always. The owner approves with the exam result, the cost change and any given-u
 
 - The new model fails scenarios that cannot be met without loosening them: stop and show the owner; `decision` between staying and changing the expectation.
 - The retirement date is near and the exam keeps failing: tell the owner the date and the options; do not skip the exam.
-- The change needs new credentials: `needs-info`; the owner creates them in n8n.
+- The change needs new credentials: `needs-info --kind owner-step`; the owner creates them in n8n.
 - The agent has no scenarios: this flow requires them; write them first (an `enhancement` job that only adds scenarios).

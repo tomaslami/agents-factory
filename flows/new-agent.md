@@ -79,7 +79,7 @@ The owner sees these steps, in the client's language and without jargon, with th
 
 How the steps map to the plan:
 
-- Step 5 sits between `specify` and `build`, before the stage advances, so the job does not hold the draft while it waits for the owner. If a credential type is missing, the job stays in `specify` as `needs-info`.
+- Step 5 sits between `specify` and `build`, before the stage advances, so the job does not hold the draft while it waits for the owner. If a credential type is missing, the job stays in `specify` as `needs-info --kind owner-step`.
 - Step 9 sits at the end of `review`, after every lens passed and before the approval. If the owner finds a problem, the orchestrator records it and sends the job back to `build`. If the agent has no test door (an automation with no customer), the owner instead walks through a sample execution in n8n's editor; the behavior scenarios were then skipped, which the exam report and the risk say plainly.
 - Step 10 is `job approve`, recorded only when the owner says so in the conversation, followed by `deliver`.
 - The stops for a person are steps 3, 4, 5, 9 and 10. Steps 1 and 2 stop only when something required is missing.
@@ -113,8 +113,8 @@ Always. The owner approves the delivery whether it ends in publication or in a h
 ## Specific exits
 
 - The architect finds that a fixed workflow does the job: say so, and build it as an automation (`ai-automation` with no model, or `other`) only if the owner agrees.
-- A required credential type is missing in n8n: `needs-info`; the owner creates it in n8n and the factory re-probes.
+- A required credential type is missing in n8n: `needs-info --kind owner-step`; the owner creates it in n8n and the factory re-probes.
 - The channel needs an approval from the provider that takes days: build and hold; this is normal.
-- The owner does not confirm the scenarios: the job stays in `specify` as `waiting-human`; the factory does not build against an exam the owner has not read.
+- The owner does not confirm the scenarios: the job stays in `specify` as `waiting-human --kind exam`; the factory does not build against an exam the owner has not read.
 - The request is really two agents: `job split`.
 - Attempts exhausted: `blocked` with the last reasons; what was built stays in the draft, unpublished.

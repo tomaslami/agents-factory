@@ -42,6 +42,8 @@ Every lens in `gate.reviews_required` has verdict `pass` for the current attempt
 
 ## Failure handling
 
+Every `--reason`, `--note`, title and `queue add` line below is an English placeholder: the owner reads the real text on the board, so write it as `orchestrator/PROTOCOL.md` §5 (*What the owner reads*) says.
+
 - **Any `Verdict: changes`** (not an audit) → wait for every lens of the round, then `agentfactory job back <id> --to build --reason "<lens>: <finding titles>; …"`, and dispatch the builder naming every review file with `changes`. After the next passing gate, run the required lenses again.
 - **Follow-ups** (pre-existing problems outside the change) never block. Queue each: `agentfactory queue add "<one line> (from <job id>)" --type <type>`.
 - **A reviewer could not review** (`BLOCKED`, or `changes` explained by missing access — a test door that does not answer, a missing outline) → do not record a verdict that reflects missing access rather than the agent. Fix the cause, or `agentfactory job set-status <id> blocked --reason "<reason>"`, then dispatch that lens again.

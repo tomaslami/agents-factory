@@ -10,7 +10,8 @@ The scan reads every text file of a client folder except ``jobs/*/raw/`` (not
 committed) and binary or very large files.
 
 API: :func:`load_patterns`, :func:`scan_text`, :func:`scan_value` (for lint:
-one parameter value and its key), :func:`scan_client`.
+one parameter value and its key), :func:`mask` (replace URLs and every match in
+a text: the board and job ids use it), :func:`scan_client`.
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ from .util import posix, walk_files
 
 PATTERNS_FILE = Path(__file__).with_name("scan_patterns.json")
 MAX_BYTES = 2 * 1024 * 1024
+#: A web address anywhere in a text (masked with the scan's matches).
+URL = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
 
 
 @functools.lru_cache(maxsize=4)
@@ -60,6 +63,18 @@ def scan_text(text: str, personal: bool = True) -> list[dict[str, Any]]:
                 if regex.search(line):
                     findings.append({"line": number, "pattern": name, "kind": "personal"})
     return findings
+
+
+def mask(text: str, replacement: str) -> str:
+    """``text`` with every URL, secret, secret-under-key line and personal datum replaced."""
+    patterns = load_patterns()
+    text = URL.sub(replacement, text)
+    for _name, regex in patterns["secrets"]:
+        text = regex.sub(replacement, text)
+    text = patterns["key_line"].sub(replacement, text)
+    for _name, regex in patterns["personal"]:
+        text = regex.sub(replacement, text)
+    return text
 
 
 def scan_value(key: str | None, value: Any) -> list[str]:

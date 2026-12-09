@@ -2,7 +2,7 @@
 
 Checks: Python version; ``flows.json`` is valid; every flow's stages, role agents
 and skills exist; the launchers exist; the hooks file is valid; templates exist;
-every command module of the CLI is present; and, inside a workspace, its backup
+every command module of the CLI is present; the board's page exists; and, inside a workspace, its backup
 and captures older than retention. A check that depends on files of another
 package or a later wave degrades to a ``missing`` finding; it never crashes.
 
@@ -111,6 +111,9 @@ def run(plugin_root: Path, workspace: Any = None, templates: Path | None = None)
         missing.append("hook_guard")
     add("command modules", "missing" if missing else "ok",
         ", ".join(f"lib/agentfactory/{m}.py" for m in missing))
+    # The board's page (board.PAGE): `dashboard` refuses without it.
+    page = root / "dashboard" / "index.html"
+    add("board page", "ok" if page.is_file() else "missing", "" if page.is_file() else "dashboard/index.html")
     if workspace is not None:
         from .captures import count_older_than_retention
 

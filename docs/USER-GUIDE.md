@@ -195,7 +195,7 @@ The factory writes the scripts to make the change and to undo it. It never appli
 
 **`/agentfactory:context`** — shows the brief and what is missing; helps update a file.
 
-**`/agentfactory:status`** — what is open, what waits for you, what is queued.
+**`/agentfactory:status`** — what is open, what waits for you, what is queued. Say "open the board" and it opens the page described in section 16.
 
 ## 6. What the factory will ask, and why
 
@@ -320,9 +320,33 @@ The folder is the only place the factory's knowledge lives, so a backup is worth
 
 The `[type]` tag is optional. A line marked `- [x]` has been taken. `/agentfactory:status` shows the next items.
 
-## 16. The limits of v0.1
+## 16. The board
 
-- **No board yet.** A page that shows jobs and metrics comes in the next version. For now, `/agentfactory:status` and the files in each client's folder are the view. The log `events.jsonl` is already written so the page can be built from history.
+The board is a page, in Spanish, that shows everything at once. Ask `/agentfactory:status` to open it, or keep the address it gives you and open it from your browser whenever you like.
+
+| View | What it answers |
+|---|---|
+| **Hoy** | What waits for you, oldest first, with what to say in Claude to answer each one; the jobs in progress; the few open things most worth a look and how each is closed; the next requests in the queue; which agents are attending people; what moved lately |
+| **A client** | Its brief, its rules, its agents, the jobs in progress and the queue |
+| **An agent** | What is live, the exam scenario by scenario, every release and how to go back to it, what the agent may touch |
+| **A job** | What is asked of you, the path it took through the stages, and the evidence: the gate, the exam, what changed, the reviews |
+| **Entregas** | Every finished job, day by day, and how it ended |
+| **Riesgo abierto** | Everything the factory knows is still open (untested behavior, debt, blocked jobs, rules without a scenario, agents held, parts of the brief to review) and how each one is closed |
+| **Métricas** | Time from request to delivery, how often the gate passes the first time, rollbacks, what the exams cost, and how much of the time was spent waiting for you |
+
+Things worth knowing:
+
+- **It only shows.** Nothing is approved or published from the page. Where something is asked of you, it says what to answer in Claude.
+- **It keeps itself current.** Every time the factory changes something, it rewrites a few small files and the open page picks them up within seconds. There is no program to keep running.
+- **"Live" means the last thing the factory published.** The page does not look at n8n. If someone edits a workflow by hand, the factory notices the next time it reads the draft, and the page then shows it as changes that were not published by the factory.
+- **What it does not know, it says.** The cost of an agent in production and anything in money are shown as not measured, not as an estimate.
+- **Nothing sensitive is on it.** No n8n ids, credential names, webhook addresses, approver names or conversations; a phone number, an e-mail, a link or a key typed into a title or a note appears as `•••`. The board's files live in `.agentfactory/` inside the workspace and are never part of the backup.
+- **The agent page has a "vista para mostrar"** that hides the menu, the other clients and the jobs in progress, for when you share your screen with a client.
+- If it ever looks out of date or a client cannot be read, ask the factory to rebuild the board: everything on it is derived from the client folders, so nothing is lost.
+
+## 17. The limits of this version
+
+- **The board does not measure production.** What a live agent spends while attending people is not recorded, and there is no price list, so the board shows tokens and executions of the exams only, never money.
 - **Two protective hooks are built, but still to be confirmed on a first real session**, and some behaviors of n8n's connector can only be seen by trying them. Until the first supervised session, the factory takes the careful side: a change to a sub-workflow is never published without you, and behavior that cannot be measured is reported as unknown, not as a pass.
 - **It cannot see edits you make by hand in n8n's editor**, except by re-reading the draft before a gate. If you edit a workflow while a job runs, the gate will say so and the job will have to start again.
 - **One draft, one job.** While a job holds an agent's draft, another job for the same agent waits. Different agents can be worked on at once.
@@ -330,7 +354,7 @@ The `[type]` tag is optional. A line marked `- [x]` has been taken. `/agentfacto
 - **Evidence from very large results may need a manual import.** The factory tells you when it does.
 - It builds in n8n only, and only through the official connector.
 
-## 17. When something looks wrong
+## 18. When something looks wrong
 
 | You see | What it means | What to do |
 |---|---|---|

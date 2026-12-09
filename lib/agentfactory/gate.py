@@ -82,7 +82,7 @@ def _empty_counts() -> dict[str, int]:
 def _empty_exam() -> dict[str, Any]:
     return {"mode": None, "scenarios": 0, "passed": 0, "failed": [], "skipped": [], "manual": [], "executions": 0,
             "tokens": {"input": 0, "output": 0, "cache_read": None}, "budget_exhausted": False,
-            "imported_evidence": 0, "untested_behavior": False, "uncalibrated_questions": []}
+            "imported_evidence": 0, "untested_behavior": False, "uncalibrated_questions": [], "results": []}
 
 
 def _initial_mode(gate_mode: str) -> str:

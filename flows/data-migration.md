@@ -85,6 +85,6 @@ In `learn`, the orchestrator looks at production executions since publication (`
 
 - The owner cannot say who administers the database or has no backup: stop. No migration goes ahead without a way to restore the data; `needs-info`.
 - The change cannot be made additive: say so, and show the owner the downtime or risk; the architect's ADR records the owner's choice.
-- The owner has not applied the script yet: the job waits in `waiting-human`.
+- The owner has not applied the script yet: the job waits in `waiting-human --kind owner-step`.
 - The rollback script cannot undo a data loss (a dropped column): the contract step is refused until the owner confirms a backup in the conversation.
 - Rolling the workflows back later does not roll data back: `rollback` says so in its `delivery.md`.
