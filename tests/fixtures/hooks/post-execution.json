@@ -4,7 +4,9 @@
   "hook_event_name": "PostToolUse",
   "tool_name": "mcp__demo_n8n__get_workflow_execution",
   "tool_input": {
-    "executionId": "exec-501"
+    "workflowId": "wfDemo001",
+    "executionId": "exec-501",
+    "includeData": true
   },
   "tool_use_id": "toolu_demo_1",
   "tool_response": {

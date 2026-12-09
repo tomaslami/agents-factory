@@ -498,7 +498,7 @@ Nothing the recorder sees covers what a person does in the n8n editor. That is w
 }
 ```
 
-- `key` is the `workflowId` or `executionId` from the input, sanitized, or `x`.
+- `key` is the first of `workflowId` and `executionId` that the input carries, sanitized, or `x`. The connector's `get_workflow_execution` requires both (`workflowId` and `executionId`; `includeData`, `nodeNames` and `truncateData` are optional), so a real fetch is named after the workflow, while an input with the execution id alone (an older import) is named after the execution. A lookup of an execution therefore never goes by the file name: it goes by the tool and the execution id in the response (§8.1).
 - `response` is the tool result parsed to JSON. The recorder must accept every shape the harness may deliver: a JSON object, a JSON string, a list of content blocks whose `text` parts join into JSON, or an object carrying `structuredContent` or `content`. When none parses, `response` is null, `ok` is false and `response_raw` keeps what arrived, cut at 2 MB.
 - **Scrubbing at write time:** every `resumeToken` key is removed at any depth. For `get_workflow_execution`, `data.executionData` is reduced to `runtimeData.source` and `runtimeData.triggerNode`.
 - Captures may hold production conversations. They never leave `.agentfactory/`, and they are deleted after `captures.retention_days`.
@@ -564,6 +564,8 @@ How each field is read from a `get_workflow_execution` capture taken with `inclu
 
 Evidence is accepted only when the call that started the execution is the one the CLI dictated (below), the execution belongs to the workflow that call named, it ended, and it was not already used by another run.
 
+The fetch is found by what the capture says, not by its file name: a `get_workflow_execution` capture, no older than the dictated call, whose response carries the execution id, taken with `includeData: true` and with run data. The connector takes both `workflowId` and `executionId`, so the recorder names that file after the workflow (§7.2); an older capture that holds the execution id alone is named after the execution and is found the same way.
+
 ### 8.2 Running an exam
 
 One exam at a time per workspace (`locks/exam.lock`, stale after 60 minutes): a small server that also runs production must not be loaded in parallel. Steps run strictly one after another.
@@ -581,7 +583,7 @@ One exam at a time per workspace (`locks/exam.lock`, stale after 60 minutes): a 
                           "inputs": { "chatInput": "{\"user\":\"t-3f9a1c0b7e\",\"text\":\"Hola, quiero hablar con una persona\"}" } } } }
    ```
 
-   The `tester` makes exactly that call, waits for the execution to end, fetches it with `get_workflow_execution` and `includeData: true`, and runs `exam record --job <id>`. The CLI finds the capture of the dictated call by its input, reads the execution id from its response (`--execution <id>` when it cannot), builds the evidence, computes the `Then` checks when the run is complete, adds the cost to the tally and answers `{ "recorded", "then_pass", "budget_remaining", "stop" }`. `stop: true` means the budget (`project.json` → `exam`) is spent while planned runs remain; an exam that finishes exactly on its budget is complete. `done: true` means every planned run is recorded.
+   The `tester` makes exactly that call, waits for the execution to end, fetches it with `get_workflow_execution` (`workflowId` of the call, the `executionId` it returned, and `includeData: true`; the connector requires both ids), and runs `exam record --job <id>`. The CLI finds the capture of the dictated call by its input, reads the execution id from its response (`--execution <id>` when it cannot), finds the fetch of that execution by the execution id in its response (§8.1, not by its file name), builds the evidence, computes the `Then` checks when the run is complete, adds the cost to the tally and answers `{ "recorded", "then_pass", "budget_remaining", "stop" }`. `stop: true` means the budget (`project.json` → `exam`) is spent while planned runs remain; an exam that finishes exactly on its budget is complete. `done: true` means every planned run is recorded.
 4. `exam end --job <id>` needs a fresh capture again. If any `versionId` changed since `begin`, the exam is void (exit 2): something edited the workflow while it was being examined.
 5. `exam transcripts --job <id>` renders one Markdown transcript per run that passed its `Then` checks and has `Judge` questions, into `raw/transcripts/`. The `judge` role agent answers them into `judgments.jsonl` in the job folder, one object per line: `{ "scenario", "run", "phase": "exam" | "baseline", "q", "answer": "yes" | "no", "quote" }`. Each transcript states its `scenario`, `run` and `phase`; a line without `phase` means the exam run when there is one, else the baseline run. `exam judge --job <id>` ingests the file and rejects any line whose `quote` does not appear verbatim in that run's transcript. A baseline run that already has all its answers is not rendered or judged again: its verdict stands.
 6. `manual` scenarios in the plan are run by a person; the orchestrator records the owner's answer with `exam record-manual --scenario <id> --result pass|fail --by <name>`.

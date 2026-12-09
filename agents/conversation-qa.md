@@ -42,7 +42,7 @@ Your classes are **read** and **run**, used narrowly:
 2. **One message at a time.** For each customer message:
    1. `exam explore-next --job <job id> --text "<your message>"` — add `--new-session` for the first message of a new conversation (a new synthetic customer).
    2. Make exactly the call it returns.
-   3. Fetch the execution with `get_workflow_execution`, the execution id and `includeData: true`, no filters; fetch again while it is still running (at most ten times).
+   3. Fetch the execution with `get_workflow_execution`: `workflowId` (the workflow of the call you just made), `executionId` (the one the call returned) and `includeData: true`, no filters; the connector requires both ids. Fetch again while it is still running (at most ten times).
    4. `exam explore-record --job <job id>`.
    5. Read the agent's reply in `raw/exploration/session-<N>.md` and write your next message as that customer would.
 3. **Respect the budget.** Your executions count against `max_exploratory_executions` in `project.json`; the CLI refuses when it is spent. Spend it on the conversations most likely to break something; stop when you have enough evidence.

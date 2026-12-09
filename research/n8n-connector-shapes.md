@@ -122,7 +122,7 @@ Findings that shape the design:
 - `test_workflow`: trigger nodes, nodes with credentials and HTTP Request nodes are pinned; logic nodes run for real, including credential-free I/O nodes.
 - `publish_workflow`: takes `workflowId` and an optional `versionId`; without it, the current draft is published.
 - `update_workflow` → `setWorkflowSettings`: `errorWorkflow` fires for production executions only, never for manual or test runs. `saveManualExecutions` decides whether manual runs are kept; a managed agent needs them kept, or there is no evidence to read.
-- `get_workflow_execution` accepts `truncateData` to cap the items returned per node output.
+- `get_workflow_execution` requires both `workflowId` and `executionId`; `includeData`, `nodeNames` and `truncateData` are optional. `truncateData` caps the items returned per node output. Because the recorder names a capture after `workflowId` first, a real fetch is filed under the workflow, not under the execution id.
 
 ## Not observed
 

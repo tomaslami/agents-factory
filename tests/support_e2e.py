@@ -156,7 +156,7 @@ class FakeN8n:
     def execution(self, eid: str) -> tuple[dict[str, Any], dict[str, Any]]:
         ex = self.executions[eid]
         started = utc_now().strftime("%Y-%m-%dT%H:%M:%S.000Z")
-        return ({"executionId": eid, "includeData": True},
+        return ({"workflowId": ex["workflowId"], "executionId": eid, "includeData": True},
                 {"execution": {"id": eid, "workflowId": ex["workflowId"], "mode": "manual", "status": ex["status"],
                                "startedAt": started, "stoppedAt": started, "retryOf": None,
                                "retrySuccessId": None, "waitTill": None},

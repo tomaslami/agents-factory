@@ -406,10 +406,17 @@ def input_contains(actual: Any, subset: dict[str, Any]) -> bool:
 
 def find_by_input(ws: Any, tool: str, tool_input: dict[str, Any], exact: bool = True,
                   since: _dt.datetime | str | None = None) -> CaptureRef | None:
-    """Newest capture of ``tool`` whose input equals (or, with ``exact=False``, contains) ``tool_input``."""
+    """Newest capture of ``tool`` whose input equals (or, with ``exact=False``, contains) ``tool_input``.
+
+    The file name narrows the search only when it is certain: for an exact match the stored input is
+    ``tool_input``, so its key is the one computed here; for a partial one the stored input may carry a
+    ``workflowId`` the partial input lacks (the recorder names a capture after it first), so only a partial
+    input that names the workflow is narrowed.
+    """
     key = key_for_input(tool_input)
+    narrow = key != "x" and (exact or tool_input.get("workflowId") not in (None, ""))
     match = input_equals if exact else input_contains
-    return newest(ws, tool=tool, key=key if key != "x" else None, since=since,
+    return newest(ws, tool=tool, key=key if narrow else None, since=since,
                   where=lambda ref: match(ref.input, tool_input))
 
 
