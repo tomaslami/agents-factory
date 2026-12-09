@@ -45,7 +45,7 @@ The owner has a real choice to make and wants it examined and kept: one agent or
 The plan is the same at both weights.
 
 - **understand** — `understanding.md` states the question in one sentence, what is already decided, the constraints from the brief and the rules, who is affected, what a good answer must achieve, and what is not known.
-- **decide** — The `architect` writes `decision.md`: the options with advantages, drawbacks, rough monthly cost and effort, the recommendation, and the ADR in final form with the headings Context, Decision, Alternatives considered, Consequences. The orchestrator presents the options to the owner in the client's language and records which one the owner chose and why, in the owner's words.
+- **decide** — The `architect` writes `decision.md`: the options with advantages, drawbacks, rough monthly cost and effort, the recommendation, every obligation the choice puts on someone that nobody asked for (marked `(not asked for)`), and the ADR in final form with the headings Context, Decision, Alternatives considered, Consequences. The orchestrator presents the options to the owner in the client's language and records which one the owner chose and why, in the owner's words.
 - **learn** — The orchestrator files the ADR as `decisions/<NNNN>-<slug>.md` (`status: accepted` only when the owner chose; `proposed` if the owner wants to think), updates the brief or rules the decision implies, and queues the work it opens with `agentfactory queue add "…" --type <flow>`. Last, `agentfactory checkpoint`.
 
 ## Gate

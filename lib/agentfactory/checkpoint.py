@@ -65,17 +65,20 @@ def _changed_files(ws_root: Path, path: str) -> list[str]:
     status = git(["status", "--porcelain=v1", "-z", "-uall", "--", path], ws_root)
     if status.returncode != 0:
         raise AFError(f"git status failed: {status.stderr.strip()}")
+    # Porcelain paths are relative to the repository root, whatever the folder git ran in: when the workspace is
+    # a subfolder of the repository, take that prefix off so the names are relative to the workspace.
+    prefix = git(["rev-parse", "--show-prefix"], ws_root).stdout.strip()
     entries = [e for e in status.stdout.split("\0") if e]
     files: list[str] = []
     skip = False
     for entry in entries:
         if skip:  # the old name of a rename: the new one came first
             skip = False
-            files.append(entry)
-            continue
-        code, name = entry[:2], entry[3:]
-        files.append(name)
-        skip = code[0] in "RC" or code[1] in "RC"
+            name = entry
+        else:
+            code, name = entry[:2], entry[3:]
+            skip = code[0] in "RC" or code[1] in "RC"
+        files.append(name[len(prefix):] if prefix and name.startswith(prefix) else name)
     return sorted(set(files))
 
 
