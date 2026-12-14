@@ -224,6 +224,46 @@ class LoopTests(sx.ExamTestCase):
             self.record()
         self.assertIn("already used", ctx.exception.message)
 
+    def test_record_finds_execution_fetched_with_workflow_id(self):
+        # The connector requires workflowId on get_workflow_execution, so the recorder keys every fetch by the
+        # workflow id: all executions of one workflow share the key, and record must match on the id inside.
+        self.scenario("SC-001", when=['user: "Hola"', 'user: "Sigo aca"'])
+        self.plan()
+        self.begin()
+        first = self.next()
+        execution = self.tester.new_execution()
+        self.tester.call(first["call"], {"executionId": execution})
+        fetched = self.tester.fetch(execution, sx.execution_response(execution, sx.WF_MAIN, "success",
+                                                                     sx.run_data(["Primera respuesta"])),
+                                    workflow_id=sx.WF_MAIN)
+        self.assertEqual((fetched.tool, fetched.key), ("get_workflow_execution", sx.WF_MAIN))
+        # A newer fetch of another execution of the same workflow carries the same key and must be skipped.
+        other = self.tester.new_execution()
+        self.tester.fetch(other, sx.execution_response(other, sx.WF_MAIN, "success", sx.run_data(["Otra"])),
+                          workflow_id=sx.WF_MAIN)
+        rec = self.record()
+        self.assertEqual(rec["recorded"]["execution_id"], execution)
+        # Step 2: the fetch without its data is told apart from a missing fetch, and the fix names the workflow.
+        second = self.next()
+        execution2 = self.tester.new_execution()
+        self.tester.call(second["call"], {"executionId": execution2})
+        with self.assertRaises(Refused) as ctx:
+            self.record()
+        self.assertIn(f"No capture of execution {execution2}", ctx.exception.message)
+        self.assertIn(f"workflowId {sx.WF_MAIN}", ctx.exception.fix)
+        self.tester.fetch(execution2, sx.execution_response(execution2, sx.WF_MAIN, "success", {}),
+                          include_data=False, workflow_id=sx.WF_MAIN)
+        with self.assertRaises(Refused) as ctx:
+            self.record()
+        self.assertIn("without its data", ctx.exception.message)
+        self.tester.fetch(execution2, sx.execution_response(execution2, sx.WF_MAIN, "success",
+                                                            sx.run_data(["Segunda respuesta"])),
+                          workflow_id=sx.WF_MAIN)
+        rec = self.record()
+        self.assertEqual(rec["recorded"]["execution_id"], execution2)
+        self.assertEqual([turn["replies"] for turn in self.evidence("SC-001")["turns"]],
+                         [["Primera respuesta"], ["Segunda respuesta"]])
+
     def test_webhook_and_form_envelopes(self):
         for kind in ("webhook", "form"):
             sx.set_agent(self.client, "sales", test_door={**sx.agent_doc(kind)["test_door"]})

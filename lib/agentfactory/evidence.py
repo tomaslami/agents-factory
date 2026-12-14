@@ -336,7 +336,9 @@ def accept(ws: Any, call: dict[str, Any], execution_id: str | None = None, used_
                       fix="Make the dictated call again; one execution counts for one step only.")
     exec_ref = None
     partial = None
-    for ref in captures.iter_captures(ws, tool="get_workflow_execution", key=found_id):
+    # A get_workflow_execution capture is keyed by its workflowId (captures.key_for_input prefers it,
+    # and the connector requires it), not by the execution id; match on the id inside the response.
+    for ref in captures.iter_captures(ws, tool="get_workflow_execution"):
         if not ref.ok or ref.rel in used_paths:
             continue
         response = ref.response
@@ -351,10 +353,11 @@ def accept(ws: Any, call: dict[str, Any], execution_id: str | None = None, used_
     if exec_ref is None:
         if partial is not None:
             raise Refused(f"Execution {found_id} was fetched without its data.",
-                          fix=f"Fetch it with get_workflow_execution, executionId {found_id} and includeData: true.")
+                          fix=f"Fetch it with get_workflow_execution, workflowId {workflow_id}, executionId {found_id} "
+                              "and includeData: true.")
         raise Refused(f"No capture of execution {found_id} with its data.",
-                      fix=f"Wait for it to end, then call get_workflow_execution with executionId {found_id} and "
-                          "includeData: true, and run `exam record` again.")
+                      fix=f"Wait for it to end, then call get_workflow_execution with workflowId {workflow_id}, "
+                          f"executionId {found_id} and includeData: true, and run `exam record` again.")
     meta = execution_meta(exec_ref.response)
     if meta["workflow_id"] != workflow_id:
         raise Refused(f"Execution {found_id} belongs to workflow {meta['workflow_id']}, not to {workflow_id}, "

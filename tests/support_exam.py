@@ -170,9 +170,15 @@ class FakeTester:
     def call(self, call: dict[str, Any], response: Any, ok: bool | None = None, agent_type: str = "agentfactory:tester"):
         return self.tw.capture(call["tool"], call["input"], response, at=self.clock.tick(), ok=ok, agent_type=agent_type)
 
-    def fetch(self, execution_id: str, response: dict[str, Any], include_data: bool = True):
-        return self.tw.capture("get_workflow_execution", {"executionId": execution_id, "includeData": include_data},
-                               response, at=self.clock.tick(), agent_type="agentfactory:tester")
+    def fetch(self, execution_id: str, response: dict[str, Any], include_data: bool = True,
+              workflow_id: str | None = None):
+        """``get_workflow_execution``; with ``workflow_id`` the input has it too, as the real connector requires,
+        so the recorder keys the capture by the workflow id, not the execution id."""
+        tool_input: dict[str, Any] = {"executionId": execution_id, "includeData": include_data}
+        if workflow_id is not None:
+            tool_input = {"workflowId": workflow_id, **tool_input}
+        return self.tw.capture("get_workflow_execution", tool_input, response, at=self.clock.tick(),
+                               agent_type="agentfactory:tester")
 
     def run(self, answer: dict[str, Any], replies: list[str] = ("Invented reply",), tools: list[str] = (),
             nodes: list[str] = (), usage: dict[str, Any] | None = None, status: str = "success",
@@ -184,7 +190,8 @@ class FakeTester:
         self.call(call, {"executionId": execution_id} if id_in_response else {"accepted": True})
         if fetch:
             data = run_data(list(replies), list(tools), list(nodes), usage, outputs=outputs)
-            self.fetch(execution_id, execution_response(execution_id, workflow_id, status, data, error))
+            self.fetch(execution_id, execution_response(execution_id, workflow_id, status, data, error),
+                       workflow_id=workflow_id)
         return execution_id
 
     def plumbing_inline(self, answer: dict[str, Any], data: dict[str, Any] | None = None, status: str = "success"):
